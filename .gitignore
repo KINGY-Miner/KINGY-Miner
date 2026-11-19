@@ -1,0 +1,8 @@
+node_modules
+.output
+.vercel
+.tanstack
+.env
+.env.*
+*.log
+.DS_Store
