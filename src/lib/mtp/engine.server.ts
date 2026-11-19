@@ -411,7 +411,32 @@ async function toView(miner: Miner): Promise<MinerView> {
       : miner.mining
         ? null
         : (LEVELS[1] ?? null);
-  const squadMiners = miner.refCode ? await listSquad(miner.refCode) : [];
+  // Start every independent read at once: each round trip to the database is slow, so they must overlap.
+  const settingsNow = await getSettings();
+  const squadMinersP = miner.refCode ? listSquad(miner.refCode) : Promise.resolve([]);
+  const squadRowsP =
+    miner.refCode && miner.squadCount > 0 ? cachedSquadRows(miner.refCode) : null;
+  const channelsP = Promise.all(
+    joinList(settingsNow).map(async (ch) => ({
+      url: ch.url,
+      title: ch.title || ch.url.replace("https://t.me/", "@"),
+      joined: miner.telegramId ? await isInJoinChannel(miner.telegramId, ch.chatId) : false,
+    })),
+  );
+  const restP = Promise.all([
+    networkSnapshot(),
+    listWithdrawals(miner.id),
+    listTasks(),
+    listDeposits(miner.id),
+    botUsername(),
+    getWithdrawRules(),
+    getDepositInfo(),
+    listHistory(miner.id, ["referral_bonus", "squad_commission"], 30),
+    countActiveNftHolds(miner.id),
+  ]);
+  // If one read fails first, the others must not become "unhandled" rejections.
+  for (const p of [squadMinersP, squadRowsP, channelsP, restP]) p?.catch(() => undefined);
+  const squadMiners = await squadMinersP;
   const squad: SquadMember[] = squadMiners.map((row) => ({
     id: row.id,
     name: row.name,
@@ -429,23 +454,12 @@ async function toView(miner: Miner): Promise<MinerView> {
       await initSquadSince(miner.id, now);
       miner.squadSince = now;
     }
-    const live = squadAccrual(await cachedSquadRows(miner.refCode), miner.squadSince, now);
+    const live = squadAccrual(await (squadRowsP ?? cachedSquadRows(miner.refCode)), miner.squadSince, now);
     squadAccrued = live.amount;
     squadRatePerSecond = live.rate;
   }
-  const settingsNow = await getSettings();
   const [{ stats, board }, withdrawals, tasks, deposits, uname, rules, depositInfo, history, nftHolds] =
-    await Promise.all([
-      networkSnapshot(),
-      listWithdrawals(miner.id),
-      listTasks(),
-      listDeposits(miner.id),
-      botUsername(),
-      getWithdrawRules(),
-      getDepositInfo(),
-      listHistory(miner.id, ["referral_bonus", "squad_commission"], 30),
-      countActiveNftHolds(miner.id),
-    ]);
+    await restP;
   // Verified = paid the account verification fee (VERIFY_FEE_TON). Deposits and NFT holds do NOT
   // verify an account: everyone must pay the fee before withdrawing. NFT Holders only skip the maximum.
   const isHolder = nftHolds > 0;
@@ -456,14 +470,7 @@ async function toView(miner: Miner): Promise<MinerView> {
     deposits.find((row) => row.purpose === "verify" && (row.status === "pending" || row.status === "expired"))?.id ??
     null;
   // The join popup is controlled with /channeljoinpopupshow and /noneedchanneljoin.
-  const required = joinList(settingsNow);
-  const channels: JoinChannelView[] = await Promise.all(
-    required.map(async (ch) => ({
-      url: ch.url,
-      title: ch.title || ch.url.replace("https://t.me/", "@"),
-      joined: miner.telegramId ? await isInJoinChannel(miner.telegramId, ch.chatId) : false,
-    })),
-  );
+  const channels: JoinChannelView[] = await channelsP;
   const channelMember = channels.every((c) => c.joined);
   const chUrl = (channels.find((c) => !c.joined) ?? channels[0])?.url ?? "";
   const refShort = miner.refCode.replace(/^MTP_/, "");
@@ -523,6 +530,11 @@ async function toView(miner: Miner): Promise<MinerView> {
     dailyReady: !miner.lastDailyAt || now - miner.lastDailyAt >= 86_400_000,
     earningsSeries: earningsSeries(miner),
   };
+}
+
+/** The app view for a miner that was just loaded (saves reading the same miner again). */
+export async function viewOfMiner(miner: Miner): Promise<MinerView> {
+  return toView(miner);
 }
 
 export async function getView(minerId: string): Promise<MinerView | null> {
