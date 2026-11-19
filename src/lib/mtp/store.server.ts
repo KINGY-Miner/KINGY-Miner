@@ -90,7 +90,15 @@ async function mongo(): Promise<{
   const uri = process.env.MONGODB_URI;
   if (!uri) return null;
   if (!g.__mtpMongo) {
-    const client = new MongoClient(uri, { maxPoolSize: 10 });
+    // The database can be far from the server (each round trip is slow), and opening a new connection
+    // costs seconds. Keep plenty of warm connections so requests never queue behind each other.
+    const client = new MongoClient(uri, {
+      maxPoolSize: 60,
+      minPoolSize: 12,
+      maxIdleTimeMS: 600_000,
+      connectTimeoutMS: 15_000,
+      serverSelectionTimeoutMS: 15_000,
+    });
     await client.connect();
     const db = client.db(process.env.MONGODB_DB || "mtp_miner");
     g.__mtpMongo = { client, db };
@@ -279,7 +287,12 @@ export async function countByStatus(
   return [...memory().withdrawals.values()].filter((row) => row.status === status).length;
 }
 
+let tasksCache: { rows: TaskDef[]; at: number } | null = null;
+let adminsCache: { rows: AdminRecord[]; at: number } | null = null;
+const LIST_TTL_MS = 15_000;
+
 export async function saveTask(task: TaskDef): Promise<void> {
+  tasksCache = null;
   const db = await mongo();
   if (db) {
     await db.tasks.updateOne({ id: task.id }, { $set: task }, { upsert: true });
@@ -296,6 +309,7 @@ export async function getTask(id: string): Promise<TaskDef | null> {
 }
 
 export async function deleteTask(id: string): Promise<boolean> {
+  tasksCache = null;
   const db = await mongo();
   if (db) {
     const res = await db.tasks.deleteOne({ id });
@@ -305,14 +319,18 @@ export async function deleteTask(id: string): Promise<boolean> {
 }
 
 export async function listTasks(): Promise<TaskDef[]> {
+  // Read by every app open; the list only changes when an admin edits tasks, so keep it for a few seconds.
+  if (tasksCache && Date.now() - tasksCache.at < LIST_TTL_MS) return tasksCache.rows;
   const db = await mongo();
   const rows = db
     ? await db.tasks.find({}, NO_ID).sort({ category: 1, createdAt: 1 }).toArray()
     : [...memory().tasks.values()].sort((a, b) => a.createdAt - b.createdAt);
+  tasksCache = { rows, at: Date.now() };
   return rows;
 }
 
 export async function updateReactLatestLinks(link: string): Promise<number> {
+  tasksCache = null;
   const now = Date.now();
   const db = await mongo();
   if (db) {
@@ -334,12 +352,12 @@ export async function updateReactLatestLinks(link: string): Promise<number> {
 }
 
 export async function getAdmin(telegramId: number): Promise<AdminRecord | null> {
-  const db = await mongo();
-  if (db) return (await db.admins.findOne({ telegramId }, NO_ID)) ?? null;
-  return memory().admins.get(telegramId) ?? null;
+  // Checked on every bot message: answered from the cached admin list (a handful of rows).
+  return (await listAdmins()).find((row) => row.telegramId === telegramId) ?? null;
 }
 
 export async function addAdmin(row: AdminRecord): Promise<void> {
+  adminsCache = null;
   const db = await mongo();
   if (db) {
     await db.admins.updateOne({ telegramId: row.telegramId }, { $set: row }, { upsert: true });
@@ -349,6 +367,7 @@ export async function addAdmin(row: AdminRecord): Promise<void> {
 }
 
 export async function removeAdmin(telegramId: number): Promise<boolean> {
+  adminsCache = null;
   const db = await mongo();
   if (db) {
     const res = await db.admins.deleteOne({ telegramId });
@@ -358,9 +377,11 @@ export async function removeAdmin(telegramId: number): Promise<boolean> {
 }
 
 export async function listAdmins(): Promise<AdminRecord[]> {
+  if (adminsCache && Date.now() - adminsCache.at < LIST_TTL_MS) return adminsCache.rows;
   const db = await mongo();
-  if (db) return db.admins.find({}, NO_ID).toArray();
-  return [...memory().admins.values()];
+  const rows = db ? await db.admins.find({}, NO_ID).toArray() : [...memory().admins.values()];
+  adminsCache = { rows, at: Date.now() };
+  return rows;
 }
 
 export async function addDeposit(row: Deposit): Promise<void> {
@@ -863,3 +884,6 @@ export async function countWithdrawals(
     (row) => row.minerId === minerId && statuses.includes(row.status),
   ).length;
 }
+
+// Open the database connections as soon as the server starts, so the first users do not wait for them.
+if (process.env.MONGODB_URI) void mongo().catch(() => undefined);
