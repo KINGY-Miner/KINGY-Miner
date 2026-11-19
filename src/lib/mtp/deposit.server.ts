@@ -47,6 +47,9 @@ import type {
   PreparedDeposit,
 } from "./types";
 
+/** Payment memo prefix, e.g. KINGY-DAB12CD34. Deposits already waiting keep the memo they were given (matching uses the stored memo). */
+const MEMO_PREFIX = "KINGY";
+
 type CoinToken = "ton" | "usdt";
 const DECIMALS: Record<DepositToken, number> = { ton: 9, usdt: 6, nft: 0 };
 const LABEL: Record<DepositToken, string> = { ton: "TON", usdt: "USDT", nft: "NFT" };
@@ -236,7 +239,7 @@ export async function prepareDeposit(
   }
 
   const id = newDepositId();
-  const comment = `MTP-${id}`;
+  const comment = `${MEMO_PREFIX}-${id}`;
   const row: Deposit = {
     id,
     minerId: miner.id,
@@ -476,7 +479,7 @@ export async function prepareVerifyPayment(minerId: string): Promise<PreparedDep
     comment = open.comment!;
   } else {
     id = newDepositId();
-    comment = `MTP-${id}`;
+    comment = `${MEMO_PREFIX}-${id}`;
     await addDeposit({
       id,
       minerId: miner.id,
@@ -826,7 +829,7 @@ export async function prepareNftHold(minerId: string, nftInput: string): Promise
   }
 
   const id = newDepositId();
-  const comment = `MTP-${id}`;
+  const comment = `${MEMO_PREFIX}-${id}`;
   const row: Deposit = {
     id,
     minerId: miner.id,
