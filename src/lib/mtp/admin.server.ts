@@ -2,6 +2,7 @@ import { DEFAULT_TASK_COOLDOWN_MS, DEFAULT_WITHDRAW_NOTICE, REACT_CLAIM_MS, TOKE
 import {
   claimReferralBonus,
   fmtAmount,
+  getReferralBonus,
   getWithdrawRules,
   loadOrCreateMiner,
   refreshLatestPost,
@@ -242,6 +243,7 @@ const ADMIN_HELP = [
   "/setmaxwithdraw <amount> (0 = no limit; NFT Holders are exempt)",
   "/setwithdrawfee <amount>",
   "/setkingyprice <USD|auto> — fix the KINGY price, or auto = live market price",
+  "/setreferral <amount> — KINGY a member earns per referral (example: /setreferral 25). /setreferral default = back to built-in",
   "/setverifyfee <TON> — set the account verification fee (example: /setverifyfee 0.5)",
   "/verifyon — users must verify before withdrawing",
   "/verifyoff — verification not needed, the Verification box is hidden",
@@ -731,6 +733,39 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
     }
     await saveSettings({ withdrawAllowIds: ids.filter((x) => x !== id) });
     await reply(chatId, `✅ ${await describeId(id)} is blocked again while the notice is ON.`);
+    return;
+  }
+
+  // ---- Referral reward per friend ----
+  if (cmd === "/setreferral" || cmd === "/referralbonus") {
+    if (!isOwner(from.id)) {
+      await reply(chatId, "Owner only.");
+      return;
+    }
+    const current = await getReferralBonus();
+    if (!arg) {
+      await reply(
+        chatId,
+        `Referral reward: ${current} ${TOKEN_SYMBOL} per friend.\nChange it: /setreferral <amount>  (example: /setreferral 25)\nBack to built-in: /setreferral default`,
+      );
+      return;
+    }
+    if (arg.trim().toLowerCase() === "default") {
+      await saveSettings({ referralBonus: -1 });
+      await reply(chatId, `✅ Referral reward is back to the built-in ${await getReferralBonus()} ${TOKEN_SYMBOL}.`);
+      return;
+    }
+    const amount = Number(arg.replace(",", "."));
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1_000_000) {
+      await reply(chatId, "Usage: /setreferral <amount>  (0 or more, example: /setreferral 25)");
+      return;
+    }
+    const rounded = Math.round(amount * 1e6) / 1e6;
+    await saveSettings({ referralBonus: rounded });
+    await reply(
+      chatId,
+      `✅ Referral reward is now ${rounded} ${TOKEN_SYMBOL} per friend.${rounded === 0 ? "\n(0 means no reward is paid.)" : ""}\nThe app shows the new amount at once. Rewards already claimed are not changed; waiting rewards pay the new amount when claimed.`,
+    );
     return;
   }
 
