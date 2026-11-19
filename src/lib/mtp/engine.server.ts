@@ -259,6 +259,12 @@ export async function loadOrCreateMiner(opts: {
   return miner;
 }
 
+/** KINGY paid per referral: the admin's /setreferral value, else the built-in default. */
+export async function getReferralBonus(): Promise<number> {
+  const v = (await getSettings()).referralBonus;
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : REFERRAL_BONUS;
+}
+
 async function notifyReferral(miner: Miner): Promise<void> {
   if (miner.referralPaid || miner.referralNotified || !miner.referredBy) return;
   const parent = await getMinerByRef(miner.referredBy);
@@ -270,6 +276,7 @@ async function notifyReferral(miner: Miner): Promise<void> {
   if (!parent.telegramId) return;
   const uname = miner.username ? `@${miner.username}` : "—";
   const webAppUrl = process.env.WEBAPP_URL || "";
+  const bonusNow = await getReferralBonus();
   await sendTelegram("sendMessage", {
     chat_id: parent.telegramId,
     text: [
@@ -279,7 +286,7 @@ async function notifyReferral(miner: Miner): Promise<void> {
       `🔗 Username: ${uname}`,
       `🆔 Telegram ID: ${miner.telegramId ?? "—"}`,
       "",
-      `Go to the Friends section and claim your ${REFERRAL_BONUS} ${TOKEN_SYMBOL} reward.`,
+      `Go to the Friends section and claim your ${bonusNow} ${TOKEN_SYMBOL} reward.`,
     ].join("\n"),
     ...(webAppUrl
       ? { reply_markup: { inline_keyboard: [[{ text: "Claim Reward", web_app: { url: `${webAppUrl}?tab=squad` } }]] } }
@@ -295,17 +302,18 @@ export async function claimPendingReferrals(minerId: string): Promise<MinerView>
   const squad = await listSquad(parent.refCode);
   const pending = squad.filter((child) => child.referralPending && !child.referralPaid);
   let total = 0;
+  const bonus = await getReferralBonus();
   for (const child of pending) {
     // Atomic: only the first request can mark this child as paid, so a reward is never paid twice.
     if (!(await markReferralPaid(child.id))) continue;
-    parent.pool += REFERRAL_BONUS;
-    parent.squadEarned += REFERRAL_BONUS;
-    total += REFERRAL_BONUS;
+    parent.pool += bonus;
+    parent.squadEarned += bonus;
+    total += bonus;
     await addHistory({
       id: shortId("H"),
       minerId: parent.id,
       kind: "referral_bonus",
-      amount: REFERRAL_BONUS,
+      amount: bonus,
       note: child.name,
       createdAt: Date.now(),
     });
@@ -348,21 +356,22 @@ export async function claimReferralBonus(
   const parent = await getMinerByTelegram(parentTelegramId);
   if (!parent || parent.refCode !== child.referredBy) return "This invite is not yours.";
   if (!(await markReferralPaid(child.id))) return "Already claimed.";
+  const bonus = await getReferralBonus();
   poolSeen.set(parent, parent.pool);
   accrue(parent);
-  parent.pool += REFERRAL_BONUS;
-  parent.squadEarned += REFERRAL_BONUS;
-  bumpEarnings(parent, REFERRAL_BONUS);
+  parent.pool += bonus;
+  parent.squadEarned += bonus;
+  bumpEarnings(parent, bonus);
   await persist(parent);
   await addHistory({
     id: shortId("H"),
     minerId: parent.id,
     kind: "referral_bonus",
-    amount: REFERRAL_BONUS,
+    amount: bonus,
     note: child.name,
     createdAt: Date.now(),
   });
-  return `+${REFERRAL_BONUS} ${TOKEN_SYMBOL} added to your pool.`;
+  return `+${bonus} ${TOKEN_SYMBOL} added to your pool.`;
 }
 
 /**
@@ -486,6 +495,7 @@ async function toView(miner: Miner): Promise<MinerView> {
     verifyFeeTon: await getVerifyFee(),
     verifyEnabled,
     contactHidden: Boolean(settingsNow.contactHidden),
+    referralBonus: await getReferralBonus(),
     verifyOpen: Boolean(depositInfo.address),
     verifyPendingId,
     referralHistory: history.map((row) => plain(row)),
