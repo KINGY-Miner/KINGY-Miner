@@ -1,7 +1,7 @@
 import { Copy, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { REFERRAL_BONUS, SQUAD_COMMISSION, TOKEN_SYMBOL } from "@/lib/mtp/config";
+import { SQUAD_COMMISSION, TOKEN_SYMBOL } from "@/lib/mtp/config";
 import type { MinerView } from "@/lib/mtp/types";
 import { formatMtp } from "@/lib/utils";
 import { LiveAmount } from "./live-amount";
@@ -27,7 +27,7 @@ export function SquadView({
       <header>
         <h1 className="font-display text-2xl font-semibold tracking-tight">Squad</h1>
         <p className="mt-1 text-sm text-muted">
-          {REFERRAL_BONUS} {TOKEN_SYMBOL} when a friend starts mining — claimed from the Telegram
+          {view.referralBonus} {TOKEN_SYMBOL} when a friend starts mining — claimed from the Telegram
           notification — plus {SQUAD_COMMISSION * 100}% of their claimed mining for life.
         </p>
       </header>
