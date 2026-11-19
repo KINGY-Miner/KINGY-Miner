@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { Crown, Pin, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -134,6 +134,15 @@ export function NftBox({
 
   const working = phase !== "idle";
 
+  // Highest pool credit first, so the best NFTs are always on top.
+  const sorted = items
+    ? [...items].sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
+    : null;
+  const best = sorted && sorted.length > 0 ? sorted[0] : null;
+  const topValue = best ? best.value : 0;
+  const hasTop = topValue > 0 && sorted !== null && sorted.some((i) => i.value < topValue);
+  const topCount = sorted ? sorted.filter((i) => i.value === topValue).length : 0;
+
   return (
     <div className="rounded-2xl bg-surface p-4 shadow-border">
       <div className="flex items-center justify-between gap-2">
@@ -149,7 +158,7 @@ export function NftBox({
         </Button>
       </div>
       <p className="mt-1 text-xs text-muted">
-        Hold any NFT you like. Its pool credit is set by the admin. Tap Hold, confirm in your wallet, and
+        Hold any NFT you like. The NFTs with the biggest reward are shown on top. Tap Hold, confirm in your wallet, and
         your pool updates automatically. You can request a refund at any time.
       </p>
 
@@ -162,8 +171,25 @@ export function NftBox({
       ) : items.length === 0 ? (
         <p className="mt-3 text-sm text-muted">No NFTs found in your wallet.</p>
       ) : (
+        <>
+        {best && topValue > 0 ? (
+          <div className="mt-3 flex items-start gap-2.5 rounded-xl bg-elevated p-3 shadow-border ring-1 ring-warn/40">
+            <Pin className="mt-0.5 size-4 shrink-0 text-warn" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-warn">Pinned · Best reward</p>
+              <p className="mt-0.5 text-lg font-semibold leading-tight">
+                +{formatMtp(topValue, 2)} {TOKEN_SYMBOL}
+              </p>
+              <p className="mt-0.5 truncate text-xs text-muted">
+                Hold {topCount > 1 ? `any of your ${topCount} top NFTs` : best.name} to get the biggest pool
+                boost.
+              </p>
+            </div>
+          </div>
+        ) : null}
         <ul className="mt-3 grid grid-cols-2 gap-2">
-          {items.map((item) => {
+          {(sorted ?? []).map((item) => {
+            const isTop = hasTop && item.value === topValue;
             const active = current === item.address;
             const label = active
               ? phase === "preparing"
@@ -175,8 +201,25 @@ export function NftBox({
                 ? "Tap again to send"
                 : "Hold";
             return (
-              <li key={item.address} className="flex flex-col rounded-xl bg-elevated p-2 shadow-border">
-                <div className="aspect-square w-full overflow-hidden rounded-lg bg-surface">
+              <li
+                key={item.address}
+                className={cn(
+                  "flex flex-col rounded-xl bg-elevated p-2 shadow-border",
+                  isTop && "col-span-2 ring-1 ring-warn/50",
+                )}
+              >
+                <div
+                  className={cn(
+                    "relative w-full overflow-hidden rounded-lg bg-surface",
+                    isTop ? "aspect-[2/1]" : "aspect-square",
+                  )}
+                >
+                  {isTop ? (
+                    <span className="absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-warn px-2 py-0.5 text-[10px] font-semibold text-black">
+                      <Crown className="size-3" />
+                      TOP
+                    </span>
+                  ) : null}
                   {item.image ? (
                     <img
                       src={item.image}
@@ -209,6 +252,7 @@ export function NftBox({
             );
           })}
         </ul>
+        </>
       )}
       {error ? <p className="mt-3 text-xs text-danger">{error}</p> : null}
     </div>
