@@ -143,6 +143,8 @@ export type AppSettings = {
   verifyEnabled?: boolean;
   /** The Contact Admin button / box is hidden in the app (/hidecontact, /showcontact). */
   contactHidden?: boolean;
+  /** KINGY reward per referral set with /setreferral. Missing or -1 = built-in REFERRAL_BONUS. */
+  referralBonus?: number;
   /** KINGY price in USD set by the owner with /setkingyprice. Missing = use the live price. */
   priceUsd?: number;
   /** Channel-join popup (/channeljoinpopupshow, /noneedchanneljoin). */
@@ -296,6 +298,8 @@ export type MinerView = {
   verifyEnabled: boolean;
   /** True while an admin has hidden the Contact Admin button and box. */
   contactHidden: boolean;
+  /** KINGY a member earns per referral right now (admin sets it with /setreferral). */
+  referralBonus: number;
   invitePath: string;
   inviteLink: string;
   channelMember: boolean;
