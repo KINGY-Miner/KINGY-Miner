@@ -11,6 +11,7 @@ import {
   disconnectWallet,
   getView,
   loadOrCreateMiner,
+  viewOfMiner,
   startMining,
   startTask,
   withdraw,
@@ -77,16 +78,14 @@ export const bootstrapMiner = createServerFn({ method: "POST" })
     writeMinerId(minerId);
     const name =
       tg?.first_name || data.name || (tg?.username ? `@${tg.username}` : "Miner");
-    await loadOrCreateMiner({
+    const miner = await loadOrCreateMiner({
       minerId,
       telegramId: tg?.id,
       name,
       username: tg?.username,
       startParam: data.startParam,
     });
-    const view = await getView(minerId);
-    if (!view) throw new Error("Could not open miner.");
-    return { access: "ok", view };
+    return { access: "ok", view: await viewOfMiner(miner) };
   });
 
 export const getMinerState = createServerFn({ method: "GET" }).handler(
