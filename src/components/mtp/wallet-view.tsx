@@ -126,7 +126,7 @@ export function WalletView({
           wallet.
           {view.nftHolds > 0 ? " As an NFT Holder you have no maximum." : ""}
         </p>
-        {!view.verifiedBadge ? (
+        {view.verifyRequired ? (
           <p className="mt-1 text-xs text-muted">
             Withdrawals need a verified account. Verify once with {view.verifyFeeTon} TON. Deposits and
             NFT holds do not verify your account.
