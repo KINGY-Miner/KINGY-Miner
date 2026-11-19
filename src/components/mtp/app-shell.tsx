@@ -49,6 +49,8 @@ export function AppShell({ initial }: { initial: BootResult }) {
   const [boot, setBoot] = useState<BootResult>(initial);
   const [busy, setBusy] = useState(false);
   const [booting, setBooting] = useState(initial.access !== "ok");
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -60,30 +62,50 @@ export function AppShell({ initial }: { initial: BootResult }) {
       tg?.expand();
       tg?.setHeaderColor("#08090b");
       tg?.setBackgroundColor("#08090b");
-      try {
-        const next = await bootstrapMiner({
-          data: {
-            initData: tg?.initData || undefined,
-            startParam:
-              tg?.initDataUnsafe?.start_param ||
-              params.get("startapp") ||
-              params.get("ref") ||
-              undefined,
-            name: tg?.initDataUnsafe?.user?.first_name,
-          },
-        });
-        if (!cancelled) setBoot(next);
-      } catch {
-        /* keep SSR result */
-      } finally {
-        if (!cancelled) setBooting(false);
+      const data = {
+        initData: tg?.initData || undefined,
+        startParam:
+          tg?.initDataUnsafe?.start_param ||
+          params.get("startapp") ||
+          params.get("ref") ||
+          undefined,
+        name: tg?.initDataUnsafe?.user?.first_name,
+      };
+      // Each try is limited to 12 seconds and a failed try is repeated, so the loading screen can
+      // never wait forever on one slow or lost request.
+      for (let i = 0; i < 3 && !cancelled; i++) {
+        try {
+          const next = await Promise.race([
+            bootstrapMiner({ data }),
+            new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("timeout")), 12_000)),
+          ]);
+          if (!cancelled) {
+            setBoot(next);
+            setFailed(false);
+            setBooting(false);
+          }
+          return;
+        } catch {
+          if (i < 2) await new Promise<void>((resolve) => window.setTimeout(resolve, 1200 * (i + 1)));
+        }
+      }
+      if (!cancelled) {
+        setFailed(true);
+        setBooting(false);
       }
     };
     void run();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
+
+  const retryBoot = () => {
+    setFailed(false);
+    setBooting(true);
+    setSlow(false);
+    setAttempt((n) => n + 1);
+  };
 
   const view = boot.access === "ok" ? boot.view : null;
   // The admin can hide the Tasks section (/hidetasks). Nobody can stay on it while it is hidden.
@@ -98,7 +120,7 @@ export function AppShell({ initial }: { initial: BootResult }) {
     if (view) return;
     const id = window.setTimeout(() => setSlow(true), 3500);
     return () => window.clearTimeout(id);
-  }, [view]);
+  }, [view, attempt]);
 
   // Refresh every 25 seconds, only while the app is on screen, and right away when it comes back.
   useEffect(() => {
@@ -151,11 +173,11 @@ export function AppShell({ initial }: { initial: BootResult }) {
     }
   }
 
-  if (boot.access === "telegram_required" && !booting) {
+  if (boot.access === "telegram_required" && !booting && !failed) {
     return <TelegramOnly />;
   }
   if (!view) {
-    return <SplashScreen slow={slow} />;
+    return <SplashScreen slow={slow} failed={failed} onRetry={retryBoot} />;
   }
   if (view.maintenance) {
     return <MaintenanceScreen text={view.maintenance.text} />;
