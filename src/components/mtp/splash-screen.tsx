@@ -4,7 +4,15 @@ import { RgbBackground } from "./rgb-background";
 const BLOCKS = ["#ff3b6b", "#ff5f8a", "#ff8a5c", "#ffd45c", "#9dff6a", "#2bff88", "#34f0c0", "#4dc3ff", "#3d9bff", "#6c7bff", "#a56bff", "#ff3b6b"];
 
 /** Loading screen shown while the app opens: RGB orbits and a block bar (no logo). */
-export function SplashScreen({ slow = false }: { slow?: boolean }) {
+export function SplashScreen({
+  slow = false,
+  failed = false,
+  onRetry,
+}: {
+  slow?: boolean;
+  failed?: boolean;
+  onRetry?: () => void;
+}) {
   return (
     <main className="splash-in relative flex min-h-svh flex-col items-center justify-center overflow-hidden px-6">
       <RgbBackground />
@@ -31,12 +39,14 @@ export function SplashScreen({ slow = false }: { slow?: boolean }) {
           ))}
         </div>
 
-        {slow ? (
+        {slow || failed ? (
           <div className="mt-5 flex flex-col items-center gap-3">
-            <p className="text-[12px] text-muted">Taking a little longer than usual…</p>
+            <p className="text-[12px] text-muted">
+              {failed ? "Could not connect. Check your internet and try again." : "Taking a little longer than usual…"}
+            </p>
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => (onRetry ? onRetry() : window.location.reload())}
               className="h-10 rounded-lg bg-accent px-6 text-sm font-semibold text-accent-fg"
             >
               Try again
