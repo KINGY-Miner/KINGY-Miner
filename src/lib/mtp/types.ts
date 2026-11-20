@@ -93,6 +93,7 @@ export type NftItemView = {
   image?: string;
   collection?: string; // raw address
   value: number; // MTP added to the pool when held (0 = not holdable yet)
+  pinned: boolean; // from a collection in PINNED_NFT_COLLECTIONS: always shown at the top
 };
 
 export type HistoryKind = "referral_bonus" | "squad_commission" | "admin_credit";
