@@ -61,7 +61,11 @@ function describe(dep: Deposit): string {
 }
 const JETTON_GAS_NANO = 50_000_000n; // 0.05 TON attached to a jetton transfer (excess is returned)
 const TON_FEE_RESERVE_NANO = 20_000_000n; // 0.02 TON kept back for the network fee
-const MAX_OPEN_DEPOSITS = 3;
+// There used to be a cap on how many unpaid deposits a miner could have open at once ("You already
+// have deposits waiting for payment"). It is gone: a miner can now start as many deposits/holds in a
+// row as they want. Unpaid ones still self-clear after DEPOSIT_TTL_MS (30 minutes) so the list never
+// grows forever, and the "Your deposits" list below the form still shows every one of them to check or
+// refund — so nothing is hidden, there is just no longer a hard stop on starting a new one.
 
 /** A problem the user can fix (not enough balance, closed, ...). Shown as-is in the app. */
 class DepositUserError extends Error {}
@@ -249,11 +253,6 @@ export async function prepareDeposit(
   if (!user) throw new Error("Your wallet address is not valid. Reconnect your wallet.");
 
   const now = Date.now();
-  const recent = await listDeposits(miner.id);
-  const open = recent.filter((d) => d.status === "pending" && (d.expiresAt ?? 0) > now && d.purpose !== "verify");
-  if (open.length >= MAX_OPEN_DEPOSITS) {
-    throw new Error("You already have deposits waiting for payment. Finish or check them first.");
-  }
 
   // Balance check happens BEFORE the wallet opens, so the user gets a clear message.
   let jettonWallet: string | null = null;
@@ -862,9 +861,6 @@ export async function prepareNftHold(minerId: string, nftInput: string): Promise
   const open = recent.filter((d) => d.status === "pending" && (d.expiresAt ?? 0) > now && d.purpose !== "verify");
   if (open.some((d) => d.token === "nft" && d.nftAddress === nftRaw)) {
     throw new Error("This NFT already has a hold waiting for payment. Check it in your deposits.");
-  }
-  if (open.length >= MAX_OPEN_DEPOSITS) {
-    throw new Error("You already have deposits waiting for payment. Finish or check them first.");
   }
 
   try {
