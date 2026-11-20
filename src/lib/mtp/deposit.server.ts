@@ -114,9 +114,15 @@ const BASE_GAP_MS = Math.max(1, Math.floor(1000 / TONAPI_RPS));
 const MAX_GAP_MS = 8_000;
 let gapMs = BASE_GAP_MS;
 let lastSentAt = 0;
+let lastRateLimitedAt = 0;
 let gate: Promise<void> = Promise.resolve();
 function reserveSlot(): Promise<void> {
   const turn = gate.then(async () => {
+    // If it has been quiet on the 429 front for a while, stop waiting for a string of individual
+    // successes to earn the pace back one step at a time (noteOk alone needs ~15 of them to get from
+    // MAX_GAP_MS back to normal) and just drop straight back to the normal pace. A key that was fine 15
+    // seconds ago and has not been touched since has not gotten worse in the meantime.
+    if (gapMs > BASE_GAP_MS && Date.now() - lastRateLimitedAt > 15_000) gapMs = BASE_GAP_MS;
     const wait = lastSentAt + gapMs - Date.now();
     if (wait > 0) await sleep(wait);
     lastSentAt = Date.now();
@@ -128,6 +134,7 @@ function noteOk(): void {
   gapMs = Math.max(BASE_GAP_MS, Math.floor(gapMs * 0.85));
 }
 function noteRateLimited(): void {
+  lastRateLimitedAt = Date.now();
   gapMs = Math.min(MAX_GAP_MS, Math.max(gapMs * 2, BASE_GAP_MS * 2));
 }
 
@@ -136,30 +143,51 @@ function noteRateLimited(): void {
 const CACHE_TTL_MS = 6_000;
 const cache = new Map<string, { at: number; value: unknown }>();
 
+// This was the main cause of the 429 storm: every open deposit polls every few seconds, and since they
+// all pay the SAME admin wallet, every one of those polls asks TonAPI for that one wallet's event list
+// — the exact same path. The cache above only helps once a call has actually succeeded; while TonAPI is
+// struggling and calls are failing, nothing gets cached, so 10 people mid-deposit at once became 10
+// separate requests for identical data, each taking its own turn in the queue. This map makes concurrent
+// callers for the same path share one in-flight request instead: however many people ask for the same
+// thing at the same moment, TonAPI only ever sees one call for it.
+const inflight = new Map<string, Promise<unknown>>();
+
 async function tonapi<T>(path: string): Promise<T> {
   const hit = cache.get(path);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value as T;
-  const base = (process.env.TONAPI_URL || "https://tonapi.io").replace(/\/$/, "");
-  const headers: Record<string, string> = { accept: "application/json" };
-  const key = process.env.TONAPI_KEY;
-  if (key) headers.authorization = `Bearer ${key}`;
-  await reserveSlot();
-  // One try per call: retrying here would only add more requests on top of an already-busy key.
-  // Callers already cope with a failure here (a deposit still goes through, a list shows "tap
-  // Refresh"), and the next call naturally lands after the gap above has grown.
-  const res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) {
-    if (res.status === 429) noteRateLimited();
-    throw new TonApiError(res.status);
+  const running = inflight.get(path);
+  if (running) return running as Promise<T>;
+
+  const task = (async (): Promise<T> => {
+    const base = (process.env.TONAPI_URL || "https://tonapi.io").replace(/\/$/, "");
+    const headers: Record<string, string> = { accept: "application/json" };
+    const key = process.env.TONAPI_KEY;
+    if (key) headers.authorization = `Bearer ${key}`;
+    await reserveSlot();
+    // One try per call: retrying here would only add more requests on top of an already-busy key.
+    // Callers already cope with a failure here (a deposit still goes through, a list shows "tap
+    // Refresh"), and the next call naturally lands after the gap above has grown.
+    const res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) {
+      if (res.status === 429) noteRateLimited();
+      throw new TonApiError(res.status);
+    }
+    noteOk();
+    const value = (await res.json()) as T;
+    cache.set(path, { at: Date.now(), value });
+    if (cache.size > 1000) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+    return value;
+  })();
+
+  inflight.set(path, task);
+  try {
+    return await task;
+  } finally {
+    inflight.delete(path);
   }
-  noteOk();
-  const value = (await res.json()) as T;
-  cache.set(path, { at: Date.now(), value });
-  if (cache.size > 1000) {
-    const oldest = cache.keys().next().value;
-    if (oldest) cache.delete(oldest);
-  }
-  return value;
 }
 
 function acct(addr: { wc: number; hash: Uint8Array }): string {
