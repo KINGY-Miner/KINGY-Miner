@@ -76,78 +76,71 @@ export function fmt(n: number): string {
 
 class TonApiError extends Error {
   status: number;
-  retryAfterMs: number | null;
-  constructor(status: number, retryAfterMs: number | null = null) {
+  constructor(status: number) {
     super(`TonAPI ${status}`);
     this.status = status;
-    this.retryAfterMs = retryAfterMs;
   }
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-// Many users poll TonAPI at once (deposits, NFT holds). A shared pacer keeps every request well
-// under the key's rate limit instead of firing them all at once and tripping "429 Too Many Requests".
-// TONAPI_RPS lets the owner raise this if a paid key allows more.
-const TONAPI_RPS = Number(process.env.TONAPI_RPS) > 0 ? Number(process.env.TONAPI_RPS) : 3;
-const MIN_GAP_MS = Math.max(1, Math.floor(1000 / TONAPI_RPS));
+// Many users poll TonAPI at once (deposits, NFT holds), and most of those requests are for
+// different addresses, so a short cache alone cannot absorb the volume. Instead every call goes
+// through one shared, self-adjusting pace: it speeds up while TonAPI is answering normally and
+// backs off (up to one call every 8s) as soon as "429 Too Many Requests" starts coming back, so
+// the app always asks for a bit less than the key currently allows instead of hammering it.
+// TONAPI_RPS sets the fastest it is ever allowed to go; raise it if a paid key allows more.
+const TONAPI_RPS = Number(process.env.TONAPI_RPS) > 0 ? Number(process.env.TONAPI_RPS) : 2;
+const BASE_GAP_MS = Math.max(1, Math.floor(1000 / TONAPI_RPS));
+const MAX_GAP_MS = 8_000;
+let gapMs = BASE_GAP_MS;
 let lastSentAt = 0;
 let gate: Promise<void> = Promise.resolve();
 function reserveSlot(): Promise<void> {
   const turn = gate.then(async () => {
-    const wait = lastSentAt + MIN_GAP_MS - Date.now();
+    const wait = lastSentAt + gapMs - Date.now();
     if (wait > 0) await sleep(wait);
     lastSentAt = Date.now();
   });
   gate = turn.catch(() => undefined);
   return turn;
 }
+function noteOk(): void {
+  gapMs = Math.max(BASE_GAP_MS, Math.floor(gapMs * 0.85));
+}
+function noteRateLimited(): void {
+  gapMs = Math.min(MAX_GAP_MS, Math.max(gapMs * 2, BASE_GAP_MS * 2));
+}
 
 // The same address/path is often asked for again a moment later (a deposit poll every few seconds,
 // several open deposits for one admin wallet); a short cache answers those without another call.
-const CACHE_TTL_MS = 4_000;
+const CACHE_TTL_MS = 6_000;
 const cache = new Map<string, { at: number; value: unknown }>();
-
-async function tonapiOnce<T>(path: string): Promise<T> {
-  const base = (process.env.TONAPI_URL || "https://tonapi.io").replace(/\/$/, "");
-  const headers: Record<string, string> = { accept: "application/json" };
-  const key = process.env.TONAPI_KEY;
-  if (key) headers.authorization = `Bearer ${key}`;
-  const res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) {
-    let retryAfterMs: number | null = null;
-    const header = res.headers.get("retry-after");
-    const secs = header ? Number(header) : NaN;
-    if (Number.isFinite(secs) && secs > 0) retryAfterMs = secs * 1000;
-    throw new TonApiError(res.status, retryAfterMs);
-  }
-  return (await res.json()) as T;
-}
 
 async function tonapi<T>(path: string): Promise<T> {
   const hit = cache.get(path);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value as T;
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    await reserveSlot();
-    try {
-      const value = await tonapiOnce<T>(path);
-      cache.set(path, { at: Date.now(), value });
-      if (cache.size > 1000) {
-        const oldest = cache.keys().next().value;
-        if (oldest) cache.delete(oldest);
-      }
-      return value;
-    } catch (err) {
-      lastErr = err;
-      if (err instanceof TonApiError && err.status === 429 && attempt < 3) {
-        await sleep(err.retryAfterMs ?? 500 * attempt);
-        continue;
-      }
-      throw err;
-    }
+  const base = (process.env.TONAPI_URL || "https://tonapi.io").replace(/\/$/, "");
+  const headers: Record<string, string> = { accept: "application/json" };
+  const key = process.env.TONAPI_KEY;
+  if (key) headers.authorization = `Bearer ${key}`;
+  await reserveSlot();
+  // One try per call: retrying here would only add more requests on top of an already-busy key.
+  // Callers already cope with a failure here (a deposit still goes through, a list shows "tap
+  // Refresh"), and the next call naturally lands after the gap above has grown.
+  const res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) {
+    if (res.status === 429) noteRateLimited();
+    throw new TonApiError(res.status);
   }
-  throw lastErr;
+  noteOk();
+  const value = (await res.json()) as T;
+  cache.set(path, { at: Date.now(), value });
+  if (cache.size > 1000) {
+    const oldest = cache.keys().next().value;
+    if (oldest) cache.delete(oldest);
+  }
+  return value;
 }
 
 function acct(addr: { wc: number; hash: Uint8Array }): string {
