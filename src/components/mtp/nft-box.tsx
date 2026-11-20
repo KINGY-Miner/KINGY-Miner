@@ -134,14 +134,20 @@ export function NftBox({
 
   const working = phase !== "idle";
 
-  // Highest pool credit first, so the best NFTs are always on top.
+  // Pinned-collection NFTs always come first (highest value first among them), then everything else,
+  // highest pool credit first, so the best NFTs are always on top.
   const sorted = items
-    ? [...items].sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
+    ? [...items].sort(
+        (a, b) =>
+          Number(b.pinned) - Number(a.pinned) || b.value - a.value || a.name.localeCompare(b.name),
+      )
     : null;
-  const best = sorted && sorted.length > 0 ? sorted[0] : null;
+  const pinnedCount = sorted ? sorted.filter((i) => i.pinned).length : 0;
+  const rest = sorted ? sorted.slice(pinnedCount) : null;
+  const best = rest && rest.length > 0 ? rest[0] : null;
   const topValue = best ? best.value : 0;
-  const hasTop = topValue > 0 && sorted !== null && sorted.some((i) => i.value < topValue);
-  const topCount = sorted ? sorted.filter((i) => i.value === topValue).length : 0;
+  const hasTop = topValue > 0 && rest !== null && rest.some((i) => i.value < topValue);
+  const topCount = rest ? rest.filter((i) => i.value === topValue).length : 0;
 
   return (
     <div className="rounded-2xl bg-surface p-4 shadow-border">
@@ -172,6 +178,18 @@ export function NftBox({
         <p className="mt-3 text-sm text-muted">No NFTs found in your wallet.</p>
       ) : (
         <>
+        {pinnedCount > 0 ? (
+          <div className="mt-3 flex items-start gap-2.5 rounded-xl bg-elevated p-3 shadow-border ring-1 ring-accent/40">
+            <Pin className="mt-0.5 size-4 shrink-0 text-accent" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-accent">Pinned collection</p>
+              <p className="mt-0.5 text-sm text-muted">
+                {pinnedCount > 1 ? `Your ${pinnedCount} NFTs from this collection are` : "This NFT is"} always
+                shown first below.
+              </p>
+            </div>
+          </div>
+        ) : null}
         {best && topValue > 0 ? (
           <div className="mt-3 flex items-start gap-2.5 rounded-xl bg-elevated p-3 shadow-border ring-1 ring-warn/40">
             <Pin className="mt-0.5 size-4 shrink-0 text-warn" />
@@ -189,7 +207,7 @@ export function NftBox({
         ) : null}
         <ul className="mt-3 grid grid-cols-2 gap-2">
           {(sorted ?? []).map((item) => {
-            const isTop = hasTop && item.value === topValue;
+            const isTop = !item.pinned && hasTop && item.value === topValue;
             const active = current === item.address;
             const label = active
               ? phase === "preparing"
@@ -205,16 +223,23 @@ export function NftBox({
                 key={item.address}
                 className={cn(
                   "flex flex-col rounded-xl bg-elevated p-2 shadow-border",
-                  isTop && "col-span-2 ring-1 ring-warn/50",
+                  (isTop || item.pinned) && "col-span-2 ring-1",
+                  isTop && "ring-warn/50",
+                  item.pinned && "ring-accent/50",
                 )}
               >
                 <div
                   className={cn(
                     "relative w-full overflow-hidden rounded-lg bg-surface",
-                    isTop ? "aspect-[2/1]" : "aspect-square",
+                    isTop || item.pinned ? "aspect-[2/1]" : "aspect-square",
                   )}
                 >
-                  {isTop ? (
+                  {item.pinned ? (
+                    <span className="absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-fg">
+                      <Pin className="size-3" />
+                      PINNED
+                    </span>
+                  ) : isTop ? (
                     <span className="absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-warn px-2 py-0.5 text-[10px] font-semibold text-black">
                       <Crown className="size-3" />
                       TOP
