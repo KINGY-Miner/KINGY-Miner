@@ -82,13 +82,18 @@ export function AppShell({ initial }: { initial: BootResult }) {
           undefined,
         name: tg?.initDataUnsafe?.user?.first_name,
       };
-      // Each try is limited to 12 seconds and a failed try is repeated, so the loading screen can
-      // never wait forever on one slow or lost request.
+      // Each try is limited to 18 seconds and a failed try is repeated, so the loading screen can
+      // never wait forever on one slow or lost request. 18s, not something shorter, because the
+      // database connection this talks to can itself take up to 15s to pick a server when it has to
+      // reconnect (serverSelectionTimeoutMS in store.server.ts) — giving up here any sooner than that
+      // abandoned perfectly good requests mid-flight on the server before they had a chance to finish
+      // (visible server-side as a flood of "AbortError: This operation was aborted" in the logs), which
+      // just wasted the attempt and made the "stuck on Try again" problem worse, not better.
       for (let i = 0; i < 3 && !cancelled; i++) {
         try {
           const next = await Promise.race([
             bootstrapMiner({ data }),
-            new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("timeout")), 12_000)),
+            new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("timeout")), 18_000)),
           ]);
           if (!cancelled) {
             autoRetries.current = 0;
