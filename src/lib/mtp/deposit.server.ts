@@ -89,6 +89,20 @@ class TonApiError extends Error {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Bounds how long a caller waits for a TonAPI-backed check before giving up on it. TonAPI's own pacing
+ * above can make an individual call wait up to MAX_GAP_MS just for its turn, and that is fine for a
+ * background refresh — but a balance check that runs right before the wallet opens must never hold the
+ * wallet-open step hostage to that queue. Callers that use this treat a timeout exactly like any other
+ * TonAPI failure (skip the check, or show a friendly error), they just don't wait as long to find out.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timed out")), ms)),
+  ]);
+}
+
 // Many users poll TonAPI at once (deposits, NFT holds), and most of those requests are for
 // different addresses, so a short cache alone cannot absorb the volume. Instead every call goes
 // through one shared, self-adjusting pace: it speeds up while TonAPI is answering normally and
@@ -255,18 +269,26 @@ export async function prepareDeposit(
 
   const now = Date.now();
 
-  // Balance check happens BEFORE the wallet opens, so the user gets a clear message.
+  // Balance check happens BEFORE the wallet opens, so the user gets a clear message when it can — but
+  // it is capped at BALANCE_CHECK_TIMEOUT_MS so a busy TonAPI never holds up the wallet opening. For
+  // TON this is advisory anyway (the wallet rejects the transaction itself if funds are short); the
+  // two TonAPI calls a USDT deposit needs run in parallel, not one after another, to stay inside the
+  // same time budget.
+  const BALANCE_CHECK_TIMEOUT_MS = 4_000;
   let jettonWallet: string | null = null;
   try {
-    const ton = await tonBalance(user);
     if (token === "ton") {
+      const ton = await withTimeout(tonBalance(user), BALANCE_CHECK_TIMEOUT_MS);
       if (ton < units + TON_FEE_RESERVE_NANO) {
         throw new DepositUserError(
           `Not enough TON in your wallet. You need ${fmt(amount)} TON plus a small network fee, but your wallet has ${fmt(Number(ton) / 1e9)} TON.`,
         );
       }
     } else {
-      const usdt = await usdtWallet(user);
+      const [ton, usdt] = await Promise.all([
+        withTimeout(tonBalance(user), BALANCE_CHECK_TIMEOUT_MS),
+        withTimeout(usdtWallet(user), BALANCE_CHECK_TIMEOUT_MS),
+      ]);
       if (!usdt || usdt.balance < units) {
         throw new DepositUserError(
           `Not enough USDT in your wallet. You need ${fmt(amount)} USDT but your wallet has ${fmt(Number(usdt?.balance ?? 0n) / 1e6)} USDT.`,
@@ -281,7 +303,7 @@ export async function prepareDeposit(
     }
   } catch (err) {
     if (err instanceof DepositUserError) throw new Error(err.message);
-    // TonAPI unreachable: plain TON can still go ahead (the wallet checks funds itself),
+    // TonAPI unreachable or too slow: plain TON can still go ahead (the wallet checks funds itself),
     // but a USDT transfer needs the sender's jetton wallet address.
     console.error("[mtp] deposit balance check failed:", err instanceof Error ? err.message : err);
     if (token === "usdt") {
@@ -756,30 +778,40 @@ async function fetchOwnerNfts(
   const age = cached ? Date.now() - cached.at : Infinity;
   if (cached && (age < NFT_MIN_REFETCH_MS || (!force && age < NFT_CACHE_MS))) return cached.items;
 
-  const items: RawNft[] = [];
-  for (let page = 0; page < NFT_FETCH_MAX_PAGES; page += 1) {
-    const offset = page * NFT_FETCH_PAGE_SIZE;
-    const data = await tonapi<{ nft_items?: TonNft[] }>(
-      `/v2/accounts/${acct(owner)}/nfts?limit=${NFT_FETCH_PAGE_SIZE}&offset=${offset}&indirect_ownership=false`,
-    );
-    const page_items = data.nft_items ?? [];
-    for (const item of page_items) {
-      const address = normalizeTonAddress(item.address);
-      if (!address || item.trust === "blacklist") continue; // hide flagged spam / scam NFTs
-      const name =
-        item.metadata?.name?.trim() ||
-        (item.collection?.name ? `${item.collection.name} #${item.index ?? ""}`.trim() : "NFT");
-      items.push({
-        address,
-        name: name.slice(0, 60),
-        image: nftImage(item),
-        collection: normalizeTonAddress(item.collection?.address) ?? undefined,
-      });
+  try {
+    const items: RawNft[] = [];
+    for (let page = 0; page < NFT_FETCH_MAX_PAGES; page += 1) {
+      const offset = page * NFT_FETCH_PAGE_SIZE;
+      const data = await tonapi<{ nft_items?: TonNft[] }>(
+        `/v2/accounts/${acct(owner)}/nfts?limit=${NFT_FETCH_PAGE_SIZE}&offset=${offset}&indirect_ownership=false`,
+      );
+      const page_items = data.nft_items ?? [];
+      for (const item of page_items) {
+        const address = normalizeTonAddress(item.address);
+        if (!address || item.trust === "blacklist") continue; // hide flagged spam / scam NFTs
+        const name =
+          item.metadata?.name?.trim() ||
+          (item.collection?.name ? `${item.collection.name} #${item.index ?? ""}`.trim() : "NFT");
+        items.push({
+          address,
+          name: name.slice(0, 60),
+          image: nftImage(item),
+          collection: normalizeTonAddress(item.collection?.address) ?? undefined,
+        });
+      }
+      if (page_items.length < NFT_FETCH_PAGE_SIZE) break; // that was the last page
     }
-    if (page_items.length < NFT_FETCH_PAGE_SIZE) break; // that was the last page
+    nftCache.set(ownerRaw, { at: Date.now(), items });
+    return items;
+  } catch (err) {
+    // TonAPI down or too busy right now: a stale list (even past its normal minute) is still far more
+    // useful than failing outright — it lets a hold go ahead on an NFT the person can clearly see in
+    // the app. The wallet itself will refuse the transfer if that NFT is no longer actually theirs, so
+    // nothing unsafe comes from trusting a slightly old list here. Only a wallet with no cached list at
+    // all (its very first load) has no choice but to surface the error.
+    if (cached) return cached.items;
+    throw err;
   }
-  nftCache.set(ownerRaw, { at: Date.now(), items });
-  return items;
 }
 
 /**
@@ -898,7 +930,7 @@ export async function prepareNftHold(minerId: string, nftInput: string): Promise
   }
 
   try {
-    const ton = await tonBalance(user);
+    const ton = await withTimeout(tonBalance(user), 4_000);
     if (ton < JETTON_GAS_NANO + TON_FEE_RESERVE_NANO) {
       throw new DepositUserError(
         "Keep at least 0.07 TON in your wallet to pay the network fee for sending an NFT.",
@@ -966,13 +998,16 @@ export async function prepareLevelUnlock(minerId: string, targetLevel: number): 
   const usdtRate = settings.usdtRate ?? 0;
   const tonRate = settings.tonRate ?? DEPOSIT_TON_RATE;
 
-  // Prefer USDT when it's open and the wallet can cover it; otherwise fall back to TON.
+  // Prefer USDT when it's open; ANY problem with it — not enough balance, or TonAPI being slow or
+  // unreachable — falls back to trying TON instead of failing the whole purchase outright. TON only
+  // needs the wallet's own balance check (see prepareDeposit above), so it can still go ahead even in
+  // a moment where TonAPI cannot be reached at all; only when TON also fails do we give up.
+  let usdtFailed = false;
   if (usdtRate > 0) {
     try {
       return await prepareDeposit(minerId, "usdt", neededMtp / usdtRate, { skipMinimum: true });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "";
-      if (!message.startsWith("Not enough USDT")) throw err; // a real error (not just "insufficient"), surface it
+    } catch {
+      usdtFailed = true;
     }
   }
   if (!(tonRate > 0)) throw new Error("Deposits are not open yet.");
@@ -982,7 +1017,7 @@ export async function prepareLevelUnlock(minerId: string, targetLevel: number): 
     const message = err instanceof Error ? err.message : "";
     if (message.startsWith("Not enough TON")) {
       throw new Error(
-        usdtRate > 0
+        usdtFailed
           ? "Not enough USDT or TON in your wallet to unlock this level."
           : "Not enough TON in your wallet to unlock this level.",
       );
