@@ -51,6 +51,17 @@ export function AppShell({ initial }: { initial: BootResult }) {
   const [booting, setBooting] = useState(initial.access !== "ok");
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // How many times the whole 3-try cycle below has failed in a row. A brand-new user's very first
+  // open does more work (creating their miner record) and can lose the race against a slow database
+  // round trip once in a while — this should not leave them stuck on a dead "Could not connect"
+  // screen until they notice and tap the button. So instead of stopping there, a failed cycle quietly
+  // schedules one more cycle on its own; most of the time the next one just goes through and the app
+  // opens with no action needed. It stops doing that on its own after MAX_AUTO_RETRIES cycles (the
+  // person is probably actually offline by then), but the manual "Try again" button always works and
+  // resets this counter.
+  const autoRetries = useRef(0);
+  const MAX_AUTO_RETRIES = 6;
+  const AUTO_RETRY_DELAY_MS = 5_000;
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +91,7 @@ export function AppShell({ initial }: { initial: BootResult }) {
             new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("timeout")), 12_000)),
           ]);
           if (!cancelled) {
+            autoRetries.current = 0;
             setBoot(next);
             setFailed(false);
             setBooting(false);
@@ -89,9 +101,14 @@ export function AppShell({ initial }: { initial: BootResult }) {
           if (i < 2) await new Promise<void>((resolve) => window.setTimeout(resolve, 1200 * (i + 1)));
         }
       }
-      if (!cancelled) {
-        setFailed(true);
-        setBooting(false);
+      if (cancelled) return;
+      setFailed(true);
+      setBooting(false);
+      if (autoRetries.current < MAX_AUTO_RETRIES) {
+        autoRetries.current += 1;
+        window.setTimeout(() => {
+          if (!cancelled) setAttempt((n) => n + 1);
+        }, AUTO_RETRY_DELAY_MS);
       }
     };
     void run();
@@ -101,6 +118,7 @@ export function AppShell({ initial }: { initial: BootResult }) {
   }, [attempt]);
 
   const retryBoot = () => {
+    autoRetries.current = 0;
     setFailed(false);
     setBooting(true);
     setSlow(false);
