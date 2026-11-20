@@ -28,6 +28,12 @@ export const NFT_DEFAULT_VALUE = 10;
 export const NFT_COLLECTION_VALUES: Record<string, number> = {
   "EQCUnrf-3yZwDEaanuXDtzFtqNWqKdQ1saAUD7rkyCtiNKFY": 100,
 };
+// Every NFT from these collections is always shown pinned at the top of "Your NFTs", ahead of
+// everything else, no matter what its pool value is (even if a future /setnftvalue change makes some
+// other NFT worth more). Add more collection addresses here if needed later.
+export const PINNED_NFT_COLLECTIONS: string[] = [
+  "EQCUnrf-3yZwDEaanuXDtzFtqNWqKdQ1saAUD7rkyCtiNKFY",
+];
 export const MIN_DEPOSIT_TON = 0.1;
 export const MIN_DEPOSIT_USDT = 0.1;
 export const DEPOSIT_TTL_MS = 30 * 60 * 1000; // how long a deposit waits for its payment
