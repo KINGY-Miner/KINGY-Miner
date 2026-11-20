@@ -79,27 +79,45 @@ export async function telegramCall(
     console.error(`[mtp] telegram ${method} skipped: BOT_TOKEN missing`);
     return { ok: false, description: "BOT_TOKEN missing" };
   }
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(12_000), // never let one slow Telegram call hang a request
-    });
-    const json = (await res.json()) as TelegramResult;
-    if (!json.ok) {
-      // Never log the token. Telegram's description says why (bad token, invalid button URL, ...).
-      console.error(`[mtp] telegram ${method} failed: ${json.description ?? res.status}`);
+  // A call that never reached Telegram (connection reset, DNS hiccup) or got a 5xx is tried again,
+  // up to 3 times. A slow answer (timeout) is NOT repeated, so a message is never sent twice.
+  let lastDescription = "telegram fetch failed";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(12_000), // never let one slow Telegram call hang a request
+      });
+      if (res.status >= 500 && attempt < 3) {
+        lastDescription = `Telegram answered ${res.status}`;
+        await new Promise<void>((resolve) => setTimeout(resolve, 600 * attempt));
+        continue;
+      }
+      const json = (await res.json()) as TelegramResult;
+      if (!json.ok) {
+        // Never log the token. Telegram's description says why (bad token, invalid button URL, ...).
+        console.error(`[mtp] telegram ${method} failed: ${json.description ?? res.status}`);
+      }
+      return json;
+    } catch (err) {
+      const description = (err instanceof Error ? err.message : "telegram fetch failed").replaceAll(
+        token,
+        "<token>",
+      );
+      lastDescription = description;
+      const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+      if (!timedOut && attempt < 3) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 600 * attempt));
+        continue;
+      }
+      console.error(`[mtp] telegram ${method} error: ${description}`);
+      return { ok: false, description };
     }
-    return json;
-  } catch (err) {
-    const description = (err instanceof Error ? err.message : "telegram fetch failed").replaceAll(
-      token,
-      "<token>",
-    );
-    console.error(`[mtp] telegram ${method} error: ${description}`);
-    return { ok: false, description };
   }
+  console.error(`[mtp] telegram ${method} error: ${lastDescription}`);
+  return { ok: false, description: lastDescription };
 }
 
 const gl = globalThis as typeof globalThis & { __kingyLogoFileId?: string };
