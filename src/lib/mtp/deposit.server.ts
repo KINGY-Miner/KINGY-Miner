@@ -8,6 +8,7 @@ import {
   MIN_DEPOSIT_USDT,
   NFT_COLLECTION_VALUES,
   NFT_DEFAULT_VALUE,
+  PINNED_NFT_COLLECTIONS,
   TOKEN_SYMBOL,
   USDT_JETTON_MASTER,
 } from "./config";
@@ -721,7 +722,7 @@ type TonNft = {
   trust?: string;
 };
 
-type RawNft = Omit<NftItemView, "value">;
+type RawNft = Omit<NftItemView, "value" | "pinned">;
 
 const nftCache = new Map<string, { at: number; items: RawNft[] }>();
 const NFT_CACHE_MS = 60_000; // normal refreshes reuse the list for a minute
@@ -737,6 +738,15 @@ function nftImage(item: TonNft): string | undefined {
   return /^https?:\/\//.test(url) ? url : undefined;
 }
 
+// TonAPI returns at most one page per call. A wallet with only a handful of NFTs (the common case)
+// still costs just one call, since the loop below stops as soon as a page comes back short. The page
+// cap below only guards against an absurd edge case (a wallet "holding" tens of thousands of spam
+// NFTs) so one such wallet can't loop forever or monopolize the shared TonAPI rate budget — it does
+// not limit a normal collector. 1 NFT shows 1, 100,000 NFTs show up to NFT_FETCH_PAGE_SIZE *
+// NFT_FETCH_MAX_PAGES of them.
+const NFT_FETCH_PAGE_SIZE = 1000;
+const NFT_FETCH_MAX_PAGES = 100; // up to 100,000 NFTs
+
 async function fetchOwnerNfts(
   ownerRaw: string,
   owner: { wc: number; hash: Uint8Array },
@@ -745,22 +755,28 @@ async function fetchOwnerNfts(
   const cached = nftCache.get(ownerRaw);
   const age = cached ? Date.now() - cached.at : Infinity;
   if (cached && (age < NFT_MIN_REFETCH_MS || (!force && age < NFT_CACHE_MS))) return cached.items;
-  const data = await tonapi<{ nft_items?: TonNft[] }>(
-    `/v2/accounts/${acct(owner)}/nfts?limit=100&indirect_ownership=false`,
-  );
+
   const items: RawNft[] = [];
-  for (const item of data.nft_items ?? []) {
-    const address = normalizeTonAddress(item.address);
-    if (!address || item.trust === "blacklist") continue; // hide flagged spam / scam NFTs
-    const name =
-      item.metadata?.name?.trim() ||
-      (item.collection?.name ? `${item.collection.name} #${item.index ?? ""}`.trim() : "NFT");
-    items.push({
-      address,
-      name: name.slice(0, 60),
-      image: nftImage(item),
-      collection: normalizeTonAddress(item.collection?.address) ?? undefined,
-    });
+  for (let page = 0; page < NFT_FETCH_MAX_PAGES; page += 1) {
+    const offset = page * NFT_FETCH_PAGE_SIZE;
+    const data = await tonapi<{ nft_items?: TonNft[] }>(
+      `/v2/accounts/${acct(owner)}/nfts?limit=${NFT_FETCH_PAGE_SIZE}&offset=${offset}&indirect_ownership=false`,
+    );
+    const page_items = data.nft_items ?? [];
+    for (const item of page_items) {
+      const address = normalizeTonAddress(item.address);
+      if (!address || item.trust === "blacklist") continue; // hide flagged spam / scam NFTs
+      const name =
+        item.metadata?.name?.trim() ||
+        (item.collection?.name ? `${item.collection.name} #${item.index ?? ""}`.trim() : "NFT");
+      items.push({
+        address,
+        name: name.slice(0, 60),
+        image: nftImage(item),
+        collection: normalizeTonAddress(item.collection?.address) ?? undefined,
+      });
+    }
+    if (page_items.length < NFT_FETCH_PAGE_SIZE) break; // that was the last page
   }
   nftCache.set(ownerRaw, { at: Date.now(), items });
   return items;
@@ -794,6 +810,19 @@ export function builtInCollectionValues(): Map<string, number> {
     }
   }
   return builtInCollections;
+}
+
+let pinnedCollections: Set<string> | null = null;
+/** The collections from config.ts whose NFTs are always pinned to the top, keyed by raw address. */
+function pinnedCollectionSet(): Set<string> {
+  if (!pinnedCollections) {
+    pinnedCollections = new Set();
+    for (const addr of PINNED_NFT_COLLECTIONS) {
+      const raw = normalizeTonAddress(addr);
+      if (raw) pinnedCollections.add(raw);
+    }
+  }
+  return pinnedCollections;
 }
 
 /** The default value of any NFT: the owner's /setnftvalue default, else NFT_DEFAULT_VALUE in config.ts (0 = off). */
@@ -834,7 +863,12 @@ export async function listNfts(minerId: string, force = false): Promise<NftItemV
     throw new Error("Could not load your NFTs right now. Tap Refresh in a minute.");
   }
   const settings = await getSettings();
-  return items.map((item) => ({ ...item, value: nftValueFor(settings, item.address, item.collection) }));
+  const pinned = pinnedCollectionSet();
+  return items.map((item) => ({
+    ...item,
+    value: nftValueFor(settings, item.address, item.collection),
+    pinned: Boolean(item.collection && pinned.has(item.collection)),
+  }));
 }
 
 export async function prepareNftHold(minerId: string, nftInput: string): Promise<PreparedDeposit> {
