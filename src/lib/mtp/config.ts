@@ -170,3 +170,20 @@ export function makeRefCode(): string {
   }
   return `MTP_${out}`;
 }
+
+// ---- Ads (AdsGram + Monetag) ----
+// Block / zone ids are set from the bot: /setadsblock reward <id>, /setadsblock wallet <id>, /setmonetag <zone>.
+/** AdsGram "Reward" block (Tasks → Watch ad). Change with /setadsblock reward <id>. */
+export const ADSGRAM_REWARD_BLOCK = "62435";
+/** AdsGram "Interstitial" block (shown when the Wallet opens). Change with /setadsblock wallet <id>. */
+export const ADSGRAM_WALLET_BLOCK = "int-62436";
+/** KINGY per watched ad (/setadreward). */
+export const AD_REWARD_DEFAULT = 20;
+/** Rewarded ads a user can watch per day (/setadlimit). */
+export const AD_DAILY_LIMIT_DEFAULT = 20;
+/** Minutes between two Wallet ads for the same user (/setwalletad). 0 = every time. */
+export const WALLET_AD_COOLDOWN_MIN_DEFAULT = 5;
+/** A rewarded ad must have been open at least this long before the app may claim it. */
+export const AD_MIN_WATCH_MS = 8_000;
+/** Shortest time between two paid ads for the same user. */
+export const AD_GAP_MS = 15_000;
