@@ -22,6 +22,7 @@ import {
   ADSGRAM_REWARD_BLOCK,
   ADSGRAM_WALLET_BLOCK,
   WALLET_AD_COOLDOWN_MIN_DEFAULT,
+  OPEN_AD_SEC_DEFAULT,
 } from "./config";
 import { getDepositInfo } from "./deposit.server";
 import {
@@ -900,8 +901,8 @@ async function mustMiner(minerId: string): Promise<Miner> {
 
 
 // ---- Rewarded ads (AdsGram + Monetag) ----
-// /adsmode picks the network: adsgram, monetag or both (both = they take turns, and when one has no ad
-// the other one plays). AdsGram can also call our Reward URL (/api/adsgram): once it has done that one
+// /adsmode picks the network: adsgram, monetag or both (both = AdsGram always first, Monetag only when
+// AdsGram has no ad). One automatic ad plays X seconds after the app opens (/setopenad, default 7). AdsGram can also call our Reward URL (/api/adsgram): once it has done that one
 // time, only that server-to-server call pays AdsGram ads, so nobody can fake one from the app.
 // Every paid ad goes through one atomic gate: a daily limit and a short gap between ads.
 
@@ -913,6 +914,8 @@ export function adsConfig(s: AppSettings) {
     typeof s.adDailyLimit === "number" && s.adDailyLimit >= 0 ? Math.floor(s.adDailyLimit) : AD_DAILY_LIMIT_DEFAULT;
   const walletCooldownMin =
     typeof s.walletAdCooldownMin === "number" ? s.walletAdCooldownMin : WALLET_AD_COOLDOWN_MIN_DEFAULT;
+  const openAdSec =
+    typeof s.openAdSec === "number" && s.openAdSec >= 0 ? Math.floor(s.openAdSec) : OPEN_AD_SEC_DEFAULT;
   const savedReward = s.adsgramRewardBlock || ADSGRAM_REWARD_BLOCK;
   const savedWallet = s.adsgramWalletBlock || ADSGRAM_WALLET_BLOCK;
   const savedZone = s.monetagZone || "";
@@ -924,6 +927,7 @@ export function adsConfig(s: AppSettings) {
     reward,
     dailyLimit,
     walletCooldownMin,
+    openAdSec,
     savedReward,
     savedWallet,
     savedZone,
@@ -946,6 +950,7 @@ function adsView(s: AppSettings, miner: Miner): AdsView {
     rewardBlock: c.rewardBlock,
     walletBlock: c.walletBlock,
     walletCooldownMin: c.walletCooldownMin,
+    openAdSec: c.openAdSec,
     monetagZone: c.monetagZone,
   };
 }
