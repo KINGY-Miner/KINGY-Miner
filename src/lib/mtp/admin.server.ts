@@ -266,6 +266,7 @@ const ADMIN_HELP = [
   "/setadreward <amount> — KINGY per watched ad (example: /setadreward 20)",
   "/setadlimit <number> — ads a user can watch per day (example: /setadlimit 20)",
   "/setwalletad <minutes|off> — ad when the Wallet opens, at most once per X minutes (0 = every time)",
+  "/setopenad <seconds|off> — one automatic ad X seconds after the Mini App opens (example: /setopenad 7)",
 ].join("\n");
 
 function largestPhoto(message: TgMessage): string | undefined {
@@ -920,6 +921,7 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
         "",
         `🎬 Watch-ad task: ${c.reward} ${TOKEN_SYMBOL} per ad, max ${c.dailyLimit} per day`,
         `👛 Wallet ad: ${c.walletCooldownMin < 0 ? "OFF" : c.walletCooldownMin === 0 ? "every time the Wallet opens" : `at most once every ${c.walletCooldownMin} min`}`,
+        `🚀 Open ad: ${c.openAdSec > 0 ? `one ad ${c.openAdSec} seconds after the app opens` : "OFF"}`,
         `AdsGram reward block: ${c.savedReward || "not set"}`,
         `AdsGram wallet block: ${c.savedWallet || "not set"}`,
         `Monetag zone: ${c.savedZone || "not set"}`,
@@ -942,6 +944,7 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
     cmd === "/setadreward" ||
     cmd === "/setadlimit" ||
     cmd === "/setwalletad" ||
+    cmd === "/setopenad" ||
     cmd === "/setadsblock" ||
     cmd === "/setmonetag"
   ) {
@@ -1015,6 +1018,17 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
         chatId,
         off ? "✅ No ad when the Wallet opens." : n === 0 ? "✅ An ad shows every time the Wallet opens." : `✅ An ad shows when the Wallet opens, at most once every ${n} min.`,
       );
+      return;
+    }
+    if (cmd === "/setopenad") {
+      const off = /^(off|0)$/i.test(value);
+      const n = Number(value);
+      if (!value || (!off && (!Number.isInteger(n) || n < 1 || n > 600))) {
+        await reply(chatId, "Usage: /setopenad <seconds|off>\nExample: /setopenad 7  (one ad 7 seconds after the app opens)");
+        return;
+      }
+      await saveSettings({ openAdSec: off ? 0 : n });
+      await reply(chatId, off ? "✅ No automatic ad when the app opens." : `✅ One ad plays ${n} seconds after the app opens.`);
       return;
     }
     if (cmd === "/setadsblock") {
