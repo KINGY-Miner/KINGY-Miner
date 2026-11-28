@@ -1,10 +1,11 @@
-import { MessageCircle, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Loader2, MessageCircle, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ADMIN_CONTACT_URL, APP_NAME } from "@/lib/mtp/config";
+import { ADMIN_CONTACT_URL, APP_NAME, TOKEN_SYMBOL } from "@/lib/mtp/config";
 import {
   bootstrapMiner,
   checkChannelFn,
+  claimAdFn,
   claimDailyFn,
   claimFn,
   claimPendingReferralsFn,
@@ -13,11 +14,13 @@ import {
   connectWalletFn,
   disconnectWalletFn,
   getMinerState,
+  startAdFn,
   startMiningFn,
   startTaskFn,
   withdrawFn,
 } from "@/lib/mtp/functions";
 import type { BootResult, MinerView, TaskDef } from "@/lib/mtp/types";
+import { showRewardAd, showWalletAd, walletAdDue } from "./ads";
 import { BoostView } from "./boost-view";
 import { LOGO_SRC } from "./brand-logo";
 import { JoinGate } from "./join-gate";
@@ -182,6 +185,11 @@ export function AppShell({ initial }: { initial: BootResult }) {
     setNoticeOpen(false); // leaving the Wallet tab hides it again
   }, [tab]);
 
+  // Ads: one at a time. adBusy = a rewarded ad is loading/playing; walletAd = the Wallet ad is.
+  const [adBusy, setAdBusy] = useState(false);
+  const [walletAd, setWalletAd] = useState(false);
+  const adLock = useRef(false);
+
   async function run(action: () => Promise<MinerView>) {
     setBusy(true);
     try {
@@ -207,6 +215,57 @@ export function AppShell({ initial }: { initial: BootResult }) {
   }
 
   const gated = view.channels.length > 0 && !view.channelMember;
+
+  // Opening the Wallet may show an ad first (at most once per X minutes, set by the admin). The Wallet
+  // always opens afterwards, also when there was no ad or it failed.
+  const goTab = (id: TabId) => {
+    if (id === "wallet" && activeTab !== "wallet" && walletAdDue(view.ads)) {
+      if (adLock.current) return;
+      adLock.current = true;
+      setWalletAd(true);
+      void showWalletAd(view.ads).finally(() => {
+        adLock.current = false;
+        setWalletAd(false);
+        setTab("wallet");
+      });
+      return;
+    }
+    setTab(id);
+  };
+
+  // Tasks → Watch ad: the server notes the start, the ad plays, then the reward is claimed.
+  const watchAd = async () => {
+    if (adLock.current) return;
+    adLock.current = true;
+    setAdBusy(true);
+    const reward = view.ads.reward;
+    try {
+      await startAdFn();
+      const { result, source } = await showRewardAd(view.ads);
+      if (result === "watched" && source) {
+        const next = await claimAdFn({ data: { source } });
+        setBoot({ access: "ok", view: next });
+        toast.success(`+${reward} ${TOKEN_SYMBOL} added for watching the ad`);
+        // With the AdsGram Reward URL the server pays a moment later: refresh to show it.
+        window.setTimeout(() => {
+          getMinerState()
+            .then((fresh) => {
+              if (fresh.access === "ok") setBoot(fresh);
+            })
+            .catch(() => undefined);
+        }, 2500);
+      } else if (result === "skipped") {
+        toast.error("Watch the whole ad to get the reward.");
+      } else {
+        toast.error("No ad available right now. Please try again in a few minutes.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Action failed");
+    } finally {
+      adLock.current = false;
+      setAdBusy(false);
+    }
+  };
 
   return (
     <div className="relative flex min-h-svh justify-center">
@@ -311,6 +370,8 @@ export function AppShell({ initial }: { initial: BootResult }) {
               }}
               onComplete={(taskId) => void run(() => completeTaskFn({ data: { taskId } }))}
               onDaily={() => void run(() => claimDailyFn())}
+              adBusy={adBusy}
+              onWatchAd={() => void watchAd()}
             />
           ) : null}
           {activeTab === "squad" ? (
@@ -336,7 +397,7 @@ export function AppShell({ initial }: { initial: BootResult }) {
           ) : null}
         </div>
 
-        <TabBar value={activeTab} onChange={setTab} hideTasks={tasksHidden} />
+        <TabBar value={activeTab} onChange={goTab} hideTasks={tasksHidden} />
       </div>
 
       {gated ? (
@@ -352,6 +413,15 @@ export function AppShell({ initial }: { initial: BootResult }) {
             }
           }}
         />
+      ) : null}
+
+      {walletAd ? (
+        <div className="pointer-events-none fixed inset-x-0 top-[max(4.5rem,calc(env(safe-area-inset-top)+4rem))] z-40 flex justify-center">
+          <span className="flex items-center gap-2 rounded-full border border-white/10 bg-black/80 px-4 py-2 text-[12px] font-semibold text-fg shadow-lg backdrop-blur">
+            <Loader2 className="size-4 animate-spin text-accent" />
+            Loading ad…
+          </span>
+        </div>
       ) : null}
 
       {levelUp ? <LevelUpOverlay detail={levelUp} onClose={() => setLevelUp(null)} /> : null}
