@@ -23,6 +23,7 @@ import {
   ADSGRAM_WALLET_BLOCK,
   WALLET_AD_COOLDOWN_MIN_DEFAULT,
   OPEN_AD_SEC_DEFAULT,
+  MINI_APP_SHORT_NAME,
 } from "./config";
 import { getDepositInfo } from "./deposit.server";
 import {
@@ -487,8 +488,10 @@ async function toView(miner: Miner): Promise<MinerView> {
   const channelMember = channels.every((c) => c.joined);
   const chUrl = (channels.find((c) => !c.joined) ?? channels[0])?.url ?? "";
   const refShort = miner.refCode.replace(/^MTP_/, "");
+  // The link opens the Mini App straight away (no bot chat first). The code arrives as start_param
+  // "ref_<code>" and is read in loadOrCreateMiner. Old ?start=ref_ links keep working in the bot.
   const inviteLink = uname
-    ? `https://t.me/${uname}?start=ref_${refShort}`
+    ? `https://t.me/${uname}/${MINI_APP_SHORT_NAME}?startapp=ref_${refShort}`
     : miner.refCode;
   return {
     miner: plain(miner),
