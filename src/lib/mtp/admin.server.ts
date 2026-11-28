@@ -260,7 +260,7 @@ const ADMIN_HELP = [
   "",
   "Ads (owner)",
   "/adson · /adsoff — all ads on / off",
-  "/adsmode <adsgram|monetag|both> — which network runs (both = they take turns, each is the other's backup)",
+  "/adsmode <adsgram|monetag|both> — which network runs (both = AdsGram first, Monetag only when AdsGram has no ad)",
   "/setadsblock <reward|wallet> <id> — AdsGram block id (example: /setadsblock reward 62421 · /setadsblock wallet int-62423)",
   "/setmonetag <zone id|off> — Monetag zone id (from Monetag → Telegram Mini Apps)",
   "/setadreward <amount> — KINGY per watched ad (example: /setadreward 20)",
@@ -907,7 +907,7 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
   if (cmd === "/ads") {
     const c = adsConfig(await getSettings());
     const modeText =
-      c.mode === "both" ? "BOTH (AdsGram and Monetag take turns)" : c.mode === "adsgram" ? "AdsGram only" : "Monetag only";
+      c.mode === "both" ? "BOTH (AdsGram first, Monetag as backup)" : c.mode === "adsgram" ? "AdsGram only" : "Monetag only";
     const warn: string[] = [];
     if (c.mode !== "monetag" && !c.savedReward) warn.push("⚠️ AdsGram reward block not set: /setadsblock reward <id>");
     if (c.mode !== "monetag" && !c.savedWallet) warn.push("⚠️ AdsGram wallet block not set: /setadsblock wallet <id>");
@@ -961,7 +961,7 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
       if (v !== "adsgram" && v !== "monetag" && v !== "both") {
         await reply(
           chatId,
-          "Usage: /adsmode <adsgram|monetag|both>\n• adsgram — only AdsGram\n• monetag — only Monetag\n• both — they take turns, and when one has no ad the other plays",
+          "Usage: /adsmode <adsgram|monetag|both>\n• adsgram — only AdsGram\n• monetag — only Monetag\n• both — AdsGram always first; Monetag only when AdsGram has no ad or fails",
         );
         return;
       }
@@ -973,7 +973,7 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
       await reply(
         chatId,
         [
-          `✅ Ads mode: ${v === "both" ? "BOTH (AdsGram + Monetag)" : v === "adsgram" ? "AdsGram only" : "Monetag only"}`,
+          `✅ Ads mode: ${v === "both" ? "BOTH (AdsGram first, Monetag as backup)" : v === "adsgram" ? "AdsGram only" : "Monetag only"}`,
           missing.length ? `⚠️ Still missing: ${missing.join(", ")}` : "",
           c.enabled ? "" : "Ads are OFF right now — turn on with /adson",
         ]
