@@ -183,6 +183,8 @@ export const AD_REWARD_DEFAULT = 20;
 export const AD_DAILY_LIMIT_DEFAULT = 20;
 /** Minutes between two Wallet ads for the same user (/setwalletad). 0 = every time. */
 export const WALLET_AD_COOLDOWN_MIN_DEFAULT = 5;
+/** Seconds after the Mini App opens before one automatic ad (/setopenad). 0 = off. */
+export const OPEN_AD_SEC_DEFAULT = 7;
 /** A rewarded ad must have been open at least this long before the app may claim it. */
 export const AD_MIN_WATCH_MS = 8_000;
 /** Shortest time between two paid ads for the same user. */
