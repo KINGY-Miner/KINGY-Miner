@@ -20,7 +20,7 @@ import {
   withdrawFn,
 } from "@/lib/mtp/functions";
 import type { BootResult, MinerView, TaskDef } from "@/lib/mtp/types";
-import { showRewardAd, showWalletAd, walletAdDue } from "./ads";
+import { openAdDue, showOpenAd, showRewardAd, showWalletAd, skipOpenAd, walletAdDue } from "./ads";
 import { BoostView } from "./boost-view";
 import { LOGO_SRC } from "./brand-logo";
 import { JoinGate } from "./join-gate";
@@ -189,6 +189,30 @@ export function AppShell({ initial }: { initial: BootResult }) {
   const [adBusy, setAdBusy] = useState(false);
   const [walletAd, setWalletAd] = useState(false);
   const adLock = useRef(false);
+
+  // One automatic ad X seconds (default 7) after the Mini App opens, once per app session.
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const openAdSec = view?.ads?.openAdSec ?? 0;
+  useEffect(() => {
+    if (!view || openAdSec <= 0 || !openAdDue(view.ads)) return;
+    const id = window.setTimeout(() => {
+      const v = viewRef.current;
+      if (!v || !openAdDue(v.ads) || v.maintenance) return;
+      // The user left the app, still has to join a channel, or another ad is playing: skip it.
+      const gatedNow = v.channels.length > 0 && !v.channelMember;
+      if (document.hidden || gatedNow || adLock.current) {
+        skipOpenAd();
+        return;
+      }
+      adLock.current = true;
+      void showOpenAd(v.ads).finally(() => {
+        adLock.current = false;
+      });
+    }, openAdSec * 1000);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(view), openAdSec]);
 
   async function run(action: () => Promise<MinerView>) {
     setBusy(true);
