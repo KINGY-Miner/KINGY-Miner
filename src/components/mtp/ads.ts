@@ -155,3 +155,28 @@ export async function showWalletAd(ads: AdsView): Promise<void> {
   };
   await withTimeout(run(), 110_000, undefined);
 }
+
+// ---- Automatic ad after the app opens ----
+// One ad per app open, X seconds after the Mini App was opened (/setopenad). It uses the same
+// interstitial as the Wallet (AdsGram first, Monetag as backup) and also counts as the Wallet ad,
+// so opening the Wallet right after it does not show a second ad.
+let openAdDone = false;
+
+/** True while the automatic "app opened" ad has not played yet in this app session. */
+export function openAdDue(ads: AdsView | undefined): boolean {
+  if (openAdDone || !ads?.enabled) return false;
+  if (!((ads.openAdSec ?? 0) > 0)) return false;
+  return Boolean(ads.walletBlock || ads.monetagZone);
+}
+
+/** Plays the automatic ad (once per app session). */
+export async function showOpenAd(ads: AdsView): Promise<void> {
+  if (openAdDone) return;
+  openAdDone = true;
+  await showWalletAd(ads);
+}
+
+/** Marks the automatic ad as done without playing it (e.g. another ad is already on screen). */
+export function skipOpenAd(): void {
+  openAdDone = true;
+}
