@@ -1,5 +1,7 @@
 import { DEFAULT_TASK_COOLDOWN_MS, DEFAULT_WITHDRAW_NOTICE, REACT_CLAIM_MS, TOKEN_SYMBOL } from "./config";
+import { adsRewardUrl } from "./ads-key.server";
 import {
+  adsConfig,
   claimReferralBonus,
   fmtAmount,
   getReferralBonus,
@@ -206,6 +208,7 @@ const ADMIN_HELP = [
   "/deletetask <id>",
   "/tasks — list tasks",
   "/adminlist — every admin with Telegram id, @username and name",
+  "/ads — ads status, numbers and the AdsGram Reward URL",
   "/hidecontact — hide the Contact Admin button + box in the app",
   "/showcontact — show them again",
   "/verifystatus — verification on/off, fee, how many are verified",
@@ -254,6 +257,15 @@ const ADMIN_HELP = [
   "/setnftvalue <nft or collection address|default> <KINGY> (0 = remove). A new value replaces the old one, a collection value also clears older single-NFT values of that collection.",
   "/clearnftvalues yes — remove ALL NFT hold values and start fresh",
   "/confirmdeposit <id> — credit manually",
+  "",
+  "Ads (owner)",
+  "/adson · /adsoff — all ads on / off",
+  "/adsmode <adsgram|monetag|both> — which network runs (both = they take turns, each is the other's backup)",
+  "/setadsblock <reward|wallet> <id> — AdsGram block id (example: /setadsblock reward 62421 · /setadsblock wallet int-62423)",
+  "/setmonetag <zone id|off> — Monetag zone id (from Monetag → Telegram Mini Apps)",
+  "/setadreward <amount> — KINGY per watched ad (example: /setadreward 20)",
+  "/setadlimit <number> — ads a user can watch per day (example: /setadlimit 20)",
+  "/setwalletad <minutes|off> — ad when the Wallet opens, at most once per X minutes (0 = every time)",
 ].join("\n");
 
 function largestPhoto(message: TgMessage): string | undefined {
@@ -888,6 +900,147 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
         .filter((x, i, arr) => x !== "" || arr[i - 1] !== "")
         .join("\n"),
     );
+    return;
+  }
+
+  // ---- Ads (AdsGram + Monetag) ----
+  if (cmd === "/ads") {
+    const c = adsConfig(await getSettings());
+    const modeText =
+      c.mode === "both" ? "BOTH (AdsGram and Monetag take turns)" : c.mode === "adsgram" ? "AdsGram only" : "Monetag only";
+    const warn: string[] = [];
+    if (c.mode !== "monetag" && !c.savedReward) warn.push("⚠️ AdsGram reward block not set: /setadsblock reward <id>");
+    if (c.mode !== "monetag" && !c.savedWallet) warn.push("⚠️ AdsGram wallet block not set: /setadsblock wallet <id>");
+    if (c.mode !== "adsgram" && !c.savedZone) warn.push("⚠️ Monetag zone not set: /setmonetag <zone id>");
+    await reply(
+      chatId,
+      [
+        `📺 Ads: ${c.enabled ? "ON ✅" : "OFF ⛔"}`,
+        `Mode: ${modeText}`,
+        "",
+        `🎬 Watch-ad task: ${c.reward} ${TOKEN_SYMBOL} per ad, max ${c.dailyLimit} per day`,
+        `👛 Wallet ad: ${c.walletCooldownMin < 0 ? "OFF" : c.walletCooldownMin === 0 ? "every time the Wallet opens" : `at most once every ${c.walletCooldownMin} min`}`,
+        `AdsGram reward block: ${c.savedReward || "not set"}`,
+        `AdsGram wallet block: ${c.savedWallet || "not set"}`,
+        `Monetag zone: ${c.savedZone || "not set"}`,
+        ...(warn.length ? ["", ...warn] : []),
+        "",
+        `AdsGram Reward URL: ${c.callbackOn ? "connected ✅" : "not connected yet"}`,
+        "Paste this into AdsGram → your Reward block → Edit → Reward URL:",
+        adsRewardUrl(origin),
+        "",
+        "Keep this link private: it pays rewards.",
+      ].join("\n"),
+    );
+    return;
+  }
+
+  if (
+    cmd === "/adson" ||
+    cmd === "/adsoff" ||
+    cmd === "/adsmode" ||
+    cmd === "/setadreward" ||
+    cmd === "/setadlimit" ||
+    cmd === "/setwalletad" ||
+    cmd === "/setadsblock" ||
+    cmd === "/setmonetag"
+  ) {
+    if (!isOwner(from.id)) {
+      await reply(chatId, "Owner only.");
+      return;
+    }
+    const value = (arg || "").trim();
+    if (cmd === "/adson" || cmd === "/adsoff") {
+      const on = cmd === "/adson";
+      await saveSettings({ adsOff: !on });
+      await reply(chatId, on ? "✅ Ads are ON in the app. Check the setup with /ads" : "⛔ Ads are OFF. Nobody sees an ad. Turn back on with /adson");
+      return;
+    }
+    if (cmd === "/adsmode") {
+      const v = value.toLowerCase();
+      if (v !== "adsgram" && v !== "monetag" && v !== "both") {
+        await reply(
+          chatId,
+          "Usage: /adsmode <adsgram|monetag|both>\n• adsgram — only AdsGram\n• monetag — only Monetag\n• both — they take turns, and when one has no ad the other plays",
+        );
+        return;
+      }
+      await saveSettings({ adsMode: v });
+      const c = adsConfig(await getSettings());
+      const missing: string[] = [];
+      if (v !== "monetag" && !c.savedReward) missing.push("AdsGram reward block (/setadsblock reward <id>)");
+      if (v !== "adsgram" && !c.savedZone) missing.push("Monetag zone (/setmonetag <zone id>)");
+      await reply(
+        chatId,
+        [
+          `✅ Ads mode: ${v === "both" ? "BOTH (AdsGram + Monetag)" : v === "adsgram" ? "AdsGram only" : "Monetag only"}`,
+          missing.length ? `⚠️ Still missing: ${missing.join(", ")}` : "",
+          c.enabled ? "" : "Ads are OFF right now — turn on with /adson",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      );
+      return;
+    }
+    if (cmd === "/setadreward") {
+      const n = Number(value.replace(",", "."));
+      if (!value || !Number.isFinite(n) || n < 0 || n > 1_000_000) {
+        await reply(chatId, "Usage: /setadreward <amount>  (example: /setadreward 20)");
+        return;
+      }
+      const rounded = Math.round(n * 1e6) / 1e6;
+      await saveSettings({ adReward: rounded });
+      await reply(chatId, `✅ Each watched ad now pays ${rounded} ${TOKEN_SYMBOL}.`);
+      return;
+    }
+    if (cmd === "/setadlimit") {
+      const n = Number(value);
+      if (!value || !Number.isInteger(n) || n < 0 || n > 500) {
+        await reply(chatId, "Usage: /setadlimit <number>  (0–500, example: /setadlimit 20)");
+        return;
+      }
+      await saveSettings({ adDailyLimit: n });
+      await reply(chatId, `✅ A user can now watch ${n} paid ads per day.`);
+      return;
+    }
+    if (cmd === "/setwalletad") {
+      const off = /^off$/i.test(value);
+      const n = Number(value);
+      if (!value || (!off && (!Number.isInteger(n) || n < 0 || n > 1440))) {
+        await reply(chatId, "Usage: /setwalletad <minutes|off>\nExample: /setwalletad 5  (0 = every time, off = no Wallet ad)");
+        return;
+      }
+      await saveSettings({ walletAdCooldownMin: off ? -1 : n });
+      await reply(
+        chatId,
+        off ? "✅ No ad when the Wallet opens." : n === 0 ? "✅ An ad shows every time the Wallet opens." : `✅ An ad shows when the Wallet opens, at most once every ${n} min.`,
+      );
+      return;
+    }
+    if (cmd === "/setadsblock") {
+      const [which, id] = value.split(/\s+/);
+      const kind = (which || "").toLowerCase();
+      if ((kind !== "reward" && kind !== "wallet") || !id || !/^(int-)?\d{1,12}$/i.test(id)) {
+        await reply(chatId, "Usage: /setadsblock <reward|wallet> <id>\nExample: /setadsblock reward 62421 · /setadsblock wallet int-62423");
+        return;
+      }
+      await saveSettings(kind === "reward" ? { adsgramRewardBlock: id } : { adsgramWalletBlock: id });
+      await reply(chatId, `✅ AdsGram ${kind} block is now ${id}.`);
+      return;
+    }
+    // /setmonetag
+    if (/^off$/i.test(value)) {
+      await saveSettings({ monetagZone: "" });
+      await reply(chatId, "✅ Monetag zone removed.");
+      return;
+    }
+    const zone = value.match(/\d{5,12}/)?.[0];
+    if (!zone) {
+      await reply(chatId, "Usage: /setmonetag <zone id>  (the number from Monetag → Telegram Mini Apps)\nRemove: /setmonetag off");
+      return;
+    }
+    await saveSettings({ monetagZone: zone });
+    await reply(chatId, `✅ Monetag zone ${zone} saved.`);
     return;
   }
 
