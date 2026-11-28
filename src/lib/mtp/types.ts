@@ -181,7 +181,26 @@ export type AppSettings = {
   /** NFT hold values in MTP, keyed by raw NFT or collection address. */
   nftValues?: Record<string, number>;
   nftDefaultValue?: number;
+  /** Ads switched off (/adsoff). Missing = on. */
+  adsOff?: boolean;
+  /** Which network runs (/adsmode): adsgram, monetag or both. Missing = both. */
+  adsMode?: AdsMode;
+  /** KINGY per rewarded ad (/setadreward). Missing = AD_REWARD_DEFAULT. */
+  adReward?: number;
+  /** Rewarded ads per user per day (/setadlimit). Missing = AD_DAILY_LIMIT_DEFAULT. */
+  adDailyLimit?: number;
+  /** Minutes between Wallet ads (/setwalletad). -1 = Wallet ad off. Missing = default. */
+  walletAdCooldownMin?: number;
+  /** AdsGram block ids (/setadsblock). */
+  adsgramRewardBlock?: string;
+  adsgramWalletBlock?: string;
+  /** Monetag Telegram Mini App zone id (/setmonetag). */
+  monetagZone?: string;
+  /** Set when AdsGram first called our Reward URL: from then on only that callback pays AdsGram ads. */
+  adsgramCallbackAt?: number;
 };
+
+export type AdsMode = "adsgram" | "monetag" | "both";
 
 export type SquadMember = {
   id: string;
@@ -226,6 +245,11 @@ export type Miner = {
   /** Last claim time per task id, used with TaskDef.cooldownMs to gate repeat claims. */
   taskClaims?: Record<string, number>;
   lastDailyAt?: number;
+  /** Rewarded ads: day key of adCount, ads paid that day, last paid ad, when the current ad was opened. */
+  adDay?: string;
+  adCount?: number;
+  lastAdAt?: number;
+  adStartAt?: number;
   dailyStreak?: number;
   dailyBest?: number;
   /** True once the 0.5 TON account verification payment has been confirmed on-chain. */
@@ -313,6 +337,26 @@ export type MinerView = {
   maintenance: { text: string } | null;
   dailyReady: boolean;
   earningsSeries: EarningsPoint[];
+  /** Ads settings for the app. */
+  ads: AdsView;
+};
+
+export type AdsView = {
+  enabled: boolean;
+  /** Which network runs: adsgram, monetag or both (both = take turns, the other one is the backup). */
+  mode: AdsMode;
+  /** KINGY per rewarded ad. */
+  reward: number;
+  dailyLimit: number;
+  /** Rewarded ads already paid today. */
+  todayCount: number;
+  /** Empty when AdsGram is not used. */
+  rewardBlock: string;
+  walletBlock: string;
+  /** Minutes between Wallet ads; -1 = no Wallet ad. */
+  walletCooldownMin: number;
+  /** Empty when Monetag is not used. */
+  monetagZone: string;
 };
 
 export type BootResult =
