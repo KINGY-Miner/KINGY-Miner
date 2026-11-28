@@ -887,3 +887,72 @@ export async function countWithdrawals(
 
 // Open the database connections as soon as the server starts, so the first users do not wait for them.
 if (process.env.MONGODB_URI) void mongo().catch(() => undefined);
+
+// ---- Rewarded ads ----
+
+/** Remembers when this user opened a rewarded ad (the app may claim it only some seconds later). */
+export async function markAdStart(minerId: string, now: number): Promise<void> {
+  const db = await mongo();
+  if (db) {
+    await db.miners.updateOne({ id: minerId }, { $set: { adStartAt: now } });
+    return;
+  }
+  const m = memory().miners.get(minerId);
+  if (m) m.adStartAt = now;
+}
+
+/** Atomically takes the opened-ad marker. Returns when it was opened (0 = there was none). */
+export async function takeAdStart(minerId: string): Promise<number> {
+  const db = await mongo();
+  if (db) {
+    const prior = await db.miners.findOneAndUpdate(
+      { id: minerId, adStartAt: { $gt: 0 } },
+      { $set: { adStartAt: 0 } },
+      { returnDocument: "before", projection: { _id: 0, adStartAt: 1 } },
+    );
+    return prior?.adStartAt ?? 0;
+  }
+  const m = memory().miners.get(minerId);
+  const at = m?.adStartAt ?? 0;
+  if (m) m.adStartAt = 0;
+  return at;
+}
+
+/**
+ * Atomic gate for one paid ad: true only while the user is under today's limit and the last paid ad
+ * was at least `gapMs` ago. Two requests at the same moment can never both pass.
+ */
+export async function claimAdSlot(
+  minerId: string,
+  day: string,
+  limit: number,
+  now: number,
+  gapMs: number,
+): Promise<boolean> {
+  const db = await mongo();
+  const gap = { $or: [{ lastAdAt: { $exists: false } }, { lastAdAt: { $lte: now - gapMs } }] };
+  if (db) {
+    // Same day: count up while under the limit.
+    const same = await db.miners.updateOne(
+      { id: minerId, adDay: day, adCount: { $lt: limit }, ...gap },
+      { $inc: { adCount: 1 }, $set: { lastAdAt: now } },
+    );
+    if (same.modifiedCount === 1) return true;
+    if (limit < 1) return false;
+    // First ad of a new day: start the count again at 1.
+    const fresh = await db.miners.updateOne(
+      { id: minerId, adDay: { $ne: day }, ...gap },
+      { $set: { adDay: day, adCount: 1, lastAdAt: now } },
+    );
+    return fresh.modifiedCount === 1;
+  }
+  const m = memory().miners.get(minerId);
+  if (!m) return false;
+  if (m.lastAdAt && now - m.lastAdAt < gapMs) return false;
+  const count = m.adDay === day ? (m.adCount ?? 0) : 0;
+  if (count >= limit) return false;
+  m.adDay = day;
+  m.adCount = count + 1;
+  m.lastAdAt = now;
+  return true;
+}
