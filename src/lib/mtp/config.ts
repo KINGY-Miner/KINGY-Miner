@@ -5,6 +5,8 @@ export const TOKEN_NAME = "KINGY";
 export const TOKEN_ADDRESS = "EQC-tdRjjoYMz3MXKW4pj95bNZgvRyWwZ23Jix3ph7guvHxJ";
 /** The bot username (without @). BOT_USERNAME in the environment overrides it. */
 export const BOT_USERNAME = "KingyMiner_bot";
+/** Short name of the Mini App in BotFather (/newapp): invite links open https://t.me/<bot>/<this> directly. */
+export const MINI_APP_SHORT_NAME = "app";
 export const TOTAL_SUPPLY = 10_000_000_000;
 /** Fallback KINGY price in USD, used only while the live price cannot be loaded and no price was set with /setkingyprice. */
 export const KINGY_USD = 0.0274;
