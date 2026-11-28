@@ -191,6 +191,8 @@ export type AppSettings = {
   adDailyLimit?: number;
   /** Minutes between Wallet ads (/setwalletad). -1 = Wallet ad off. Missing = default. */
   walletAdCooldownMin?: number;
+  /** Seconds after the app opens before one automatic ad (/setopenad). 0 = off. Missing = default. */
+  openAdSec?: number;
   /** AdsGram block ids (/setadsblock). */
   adsgramRewardBlock?: string;
   adsgramWalletBlock?: string;
@@ -355,6 +357,8 @@ export type AdsView = {
   walletBlock: string;
   /** Minutes between Wallet ads; -1 = no Wallet ad. */
   walletCooldownMin: number;
+  /** Seconds after the app opens before one automatic ad; 0 = off. */
+  openAdSec: number;
   /** Empty when Monetag is not used. */
   monetagZone: string;
 };
