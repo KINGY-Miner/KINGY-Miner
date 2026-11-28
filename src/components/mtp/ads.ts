@@ -3,7 +3,7 @@ import type { AdsView } from "@/lib/mtp/types";
 /**
  * Ads in the mini app. The admin picks the network with /adsmode:
  *   adsgram — only AdsGram · monetag — only Monetag
- *   both    — they take turns; when the one whose turn it is has no ad, the other one plays.
+ *   both    — AdsGram ALWAYS plays first; only when AdsGram has no ad, fails or gets stuck, Monetag plays.
  * A network that is not in use arrives with an empty id and is skipped.
  * Nothing here can block the app: every step has a time limit, and a failed ad just means "no ad".
  */
@@ -23,7 +23,6 @@ declare global {
 const ADSGRAM_SDK = "https://sad.adsgram.ai/js/sad.min.js";
 const MONETAG_SDK = "https://libtl.com/sdk.js";
 const WALLET_AD_KEY = "kingy_wallet_ad_at";
-const TURN_KEY = "kingy_ad_turn";
 
 const scripts = new Map<string, Promise<void>>();
 
@@ -93,29 +92,25 @@ async function monetagShow(zone: string): Promise<AdResult> {
   }
 }
 
-/** "both" mode: whose turn is it? Flips after every ad so both networks get a share. */
+/** Order to try the networks in: AdsGram first, Monetag only as the backup. */
 function nextOrder(ads: AdsView): AdSource[] {
-  const hasA = Boolean(ads.rewardBlock || ads.walletBlock);
-  const hasM = Boolean(ads.monetagZone);
-  if (!hasA && !hasM) return [];
-  if (!hasM) return ["adsgram"];
-  if (!hasA) return ["monetag"];
-  let turn = 0;
-  try {
-    turn = Number(window.localStorage.getItem(TURN_KEY)) || 0;
-    window.localStorage.setItem(TURN_KEY, String(turn ? 0 : 1));
-  } catch {
-    turn = Math.random() < 0.5 ? 0 : 1;
-  }
-  return turn ? ["monetag", "adsgram"] : ["adsgram", "monetag"];
+  const order: AdSource[] = [];
+  if (ads.rewardBlock || ads.walletBlock) order.push("adsgram");
+  if (ads.monetagZone) order.push("monetag");
+  return order;
 }
+
+// How long to wait for one network before giving up on it. AdsGram is given less time so that, when it
+// gets stuck, Monetag can still play. (A rewarded video is normally 15–30 seconds.)
+const REWARD_WAIT_MS = { adsgram: 75_000, monetag: 180_000 } as const;
+const WALLET_WAIT_MS = { adsgram: 45_000, monetag: 60_000 } as const;
 
 /** Rewarded ad for the Tasks "Watch ad" card. */
 export async function showRewardAd(ads: AdsView): Promise<{ result: AdResult; source: AdSource | null }> {
   let skipped: AdSource | null = null;
   for (const source of nextOrder(ads)) {
     const play = source === "adsgram" ? adsgramShow(ads.rewardBlock) : monetagShow(ads.monetagZone);
-    const result = await withTimeout(play, 180_000, "none" as AdResult);
+    const result = await withTimeout(play, REWARD_WAIT_MS[source], "none" as AdResult);
     if (result === "watched") return { result, source };
     // The user closed it early: do not start a second ad, just say so.
     if (result === "skipped") {
@@ -141,12 +136,13 @@ export function walletAdDue(ads: AdsView | undefined): boolean {
   return Date.now() - lastWalletAd() >= ads.walletCooldownMin * 60_000;
 }
 
-/** Ad before the Wallet opens. Always finishes (at most ~70s), whatever happens with the ad. */
+/** Ad before the Wallet opens. Always finishes (at most ~2 minutes), whatever happens with the ad. */
 export async function showWalletAd(ads: AdsView): Promise<void> {
   const run = async () => {
     let result: AdResult = "none";
     for (const source of nextOrder(ads)) {
-      result = source === "adsgram" ? await adsgramShow(ads.walletBlock) : await monetagShow(ads.monetagZone);
+      const play = source === "adsgram" ? adsgramShow(ads.walletBlock) : monetagShow(ads.monetagZone);
+      result = await withTimeout(play, WALLET_WAIT_MS[source], "none" as AdResult);
       if (result !== "none") break;
     }
     if (result !== "none") {
@@ -157,5 +153,5 @@ export async function showWalletAd(ads: AdsView): Promise<void> {
       }
     }
   };
-  await withTimeout(run(), 70_000, undefined);
+  await withTimeout(run(), 110_000, undefined);
 }
