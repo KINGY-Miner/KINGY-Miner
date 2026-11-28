@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as TonconnectManifestDotjsonRouteImport } from './routes/tonconnect-manifest[.]json'
+import { Route as ApiAdsgramRouteImport } from './routes/api/adsgram'
 import { Route as ApiBotRouteImport } from './routes/api/bot'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 
@@ -37,6 +38,11 @@ const TonconnectManifestDotjsonRoute =
     path: '/tonconnect-manifest.json',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiAdsgramRoute = ApiAdsgramRouteImport.update({
+  id: '/api/adsgram',
+  path: '/api/adsgram',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiBotRoute = ApiBotRouteImport.update({
   id: '/api/bot',
   path: '/api/bot',
@@ -53,6 +59,7 @@ export interface FileRoutesByFullPath {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/tonconnect-manifest.json': typeof TonconnectManifestDotjsonRoute
+  '/api/adsgram': typeof ApiAdsgramRoute
   '/api/bot': typeof ApiBotRoute
   '/api/health': typeof ApiHealthRoute
 }
@@ -61,6 +68,7 @@ export interface FileRoutesByTo {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/tonconnect-manifest.json': typeof TonconnectManifestDotjsonRoute
+  '/api/adsgram': typeof ApiAdsgramRoute
   '/api/bot': typeof ApiBotRoute
   '/api/health': typeof ApiHealthRoute
 }
@@ -70,6 +78,7 @@ export interface FileRoutesById {
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/tonconnect-manifest.json': typeof TonconnectManifestDotjsonRoute
+  '/api/adsgram': typeof ApiAdsgramRoute
   '/api/bot': typeof ApiBotRoute
   '/api/health': typeof ApiHealthRoute
 }
@@ -80,6 +89,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/tonconnect-manifest.json'
+    | '/api/adsgram'
     | '/api/bot'
     | '/api/health'
   fileRoutesByTo: FileRoutesByTo
@@ -88,6 +98,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/tonconnect-manifest.json'
+    | '/api/adsgram'
     | '/api/bot'
     | '/api/health'
   id:
@@ -96,6 +107,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/terms'
     | '/tonconnect-manifest.json'
+    | '/api/adsgram'
     | '/api/bot'
     | '/api/health'
   fileRoutesById: FileRoutesById
@@ -105,6 +117,7 @@ export interface RootRouteChildren {
   PrivacyRoute: typeof PrivacyRoute
   TermsRoute: typeof TermsRoute
   TonconnectManifestDotjsonRoute: typeof TonconnectManifestDotjsonRoute
+  ApiAdsgramRoute: typeof ApiAdsgramRoute
   ApiBotRoute: typeof ApiBotRoute
   ApiHealthRoute: typeof ApiHealthRoute
 }
@@ -139,6 +152,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TonconnectManifestDotjsonRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/adsgram': {
+      id: '/api/adsgram'
+      path: '/api/adsgram'
+      fullPath: '/api/adsgram'
+      preLoaderRoute: typeof ApiAdsgramRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/bot': {
       id: '/api/bot'
       path: '/api/bot'
@@ -161,6 +181,7 @@ const rootRouteChildren: RootRouteChildren = {
   PrivacyRoute: PrivacyRoute,
   TermsRoute: TermsRoute,
   TonconnectManifestDotjsonRoute: TonconnectManifestDotjsonRoute,
+  ApiAdsgramRoute: ApiAdsgramRoute,
   ApiBotRoute: ApiBotRoute,
   ApiHealthRoute: ApiHealthRoute,
 }
