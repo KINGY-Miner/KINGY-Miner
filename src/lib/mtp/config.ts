@@ -173,12 +173,13 @@ export function makeRefCode(): string {
   return `MTP_${out}`;
 }
 
-// ---- Ads (AdsGram + Monetag) ----
-// Block / zone ids are set from the bot: /setadsblock reward <id>, /setadsblock wallet <id>, /setmonetag <zone>.
-/** AdsGram "Reward" block (Tasks → Watch ad). Change with /setadsblock reward <id>. */
-export const ADSGRAM_REWARD_BLOCK = "62435";
-/** AdsGram "Interstitial" block (shown when the Wallet opens). Change with /setadsblock wallet <id>. */
-export const ADSGRAM_WALLET_BLOCK = "int-62436";
+// ---- Ads (AdsGram + Monetag), the same way as Holder Miner ----
+// Built in, so nothing has to be set by hand; the bot can still change them: /setadsblock reward <id>,
+// /setadsblock wallet <id>, /setmonetag <zone>. No Reward URL is needed in AdsGram.
+/** AdsGram "Reward" block: shown when the user taps Claim or Withdraw. */
+export const ADSGRAM_REWARD_BLOCK = "63392";
+/** AdsGram "Interstitial" block: shown when the user opens the Wallet (at most once per /setwalletad minutes). */
+export const ADSGRAM_WALLET_BLOCK = "int-63393";
 /** KINGY per watched ad (/setadreward). */
 export const AD_REWARD_DEFAULT = 20;
 /** Rewarded ads a user can watch per day (/setadlimit). */
