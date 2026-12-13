@@ -1,5 +1,4 @@
 import { DEFAULT_TASK_COOLDOWN_MS, DEFAULT_WITHDRAW_NOTICE, REACT_CLAIM_MS, TOKEN_SYMBOL } from "./config";
-import { adsRewardUrl } from "./ads-key.server";
 import {
   adsConfig,
   claimReferralBonus,
@@ -208,7 +207,7 @@ const ADMIN_HELP = [
   "/deletetask <id>",
   "/tasks — list tasks",
   "/adminlist — every admin with Telegram id, @username and name",
-  "/ads — ads status, numbers and the AdsGram Reward URL",
+  "/ads — ads status and block ids",
   "/hidecontact — hide the Contact Admin button + box in the app",
   "/showcontact — show them again",
   "/verifystatus — verification on/off, fee, how many are verified",
@@ -263,10 +262,8 @@ const ADMIN_HELP = [
   "/adsmode <adsgram|monetag|both> — which network runs (both = AdsGram first, Monetag only when AdsGram has no ad)",
   "/setadsblock <reward|wallet> <id> — AdsGram block id (example: /setadsblock reward 62421 · /setadsblock wallet int-62423)",
   "/setmonetag <zone id|off> — Monetag zone id (from Monetag → Telegram Mini Apps)",
-  "/setadreward <amount> — KINGY per watched ad (example: /setadreward 20)",
-  "/setadlimit <number> — ads a user can watch per day (example: /setadlimit 20)",
   "/setwalletad <minutes|off> — ad when the Wallet opens, at most once per X minutes (0 = every time)",
-  "/setopenad <seconds|off> — one automatic ad X seconds after the Mini App opens (example: /setopenad 7)",
+  "Ads play only when a user taps Claim, Withdraw (reward block) or the Wallet tab (wallet block). No Reward URL needed.",
 ].join("\n");
 
 function largestPhoto(message: TgMessage): string | undefined {
@@ -919,19 +916,15 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
         `📺 Ads: ${c.enabled ? "ON ✅" : "OFF ⛔"}`,
         `Mode: ${modeText}`,
         "",
-        `🎬 Watch-ad task: ${c.reward} ${TOKEN_SYMBOL} per ad, max ${c.dailyLimit} per day`,
+        "🎬 Claim + Withdraw: a reward ad plays first (closing it early = the action does not happen)",
         `👛 Wallet ad: ${c.walletCooldownMin < 0 ? "OFF" : c.walletCooldownMin === 0 ? "every time the Wallet opens" : `at most once every ${c.walletCooldownMin} min`}`,
-        `🚀 Open ad: ${c.openAdSec > 0 ? `one ad ${c.openAdSec} seconds after the app opens` : "OFF"}`,
+        "🚫 No ad when the app opens · no coins for watching ads",
         `AdsGram reward block: ${c.savedReward || "not set"}`,
         `AdsGram wallet block: ${c.savedWallet || "not set"}`,
         `Monetag zone: ${c.savedZone || "not set"}`,
         ...(warn.length ? ["", ...warn] : []),
         "",
-        `AdsGram Reward URL: ${c.callbackOn ? "connected ✅" : "not connected yet"}`,
-        "Paste this into AdsGram → your Reward block → Edit → Reward URL:",
-        adsRewardUrl(origin),
-        "",
-        "Keep this link private: it pays rewards.",
+        "AdsGram Reward URL: not needed. If one is still saved in your AdsGram Reward block, you can delete it there (it pays nothing now).",
       ].join("\n"),
     );
     return;
@@ -985,25 +978,8 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
       );
       return;
     }
-    if (cmd === "/setadreward") {
-      const n = Number(value.replace(",", "."));
-      if (!value || !Number.isFinite(n) || n < 0 || n > 1_000_000) {
-        await reply(chatId, "Usage: /setadreward <amount>  (example: /setadreward 20)");
-        return;
-      }
-      const rounded = Math.round(n * 1e6) / 1e6;
-      await saveSettings({ adReward: rounded });
-      await reply(chatId, `✅ Each watched ad now pays ${rounded} ${TOKEN_SYMBOL}.`);
-      return;
-    }
-    if (cmd === "/setadlimit") {
-      const n = Number(value);
-      if (!value || !Number.isInteger(n) || n < 0 || n > 500) {
-        await reply(chatId, "Usage: /setadlimit <number>  (0–500, example: /setadlimit 20)");
-        return;
-      }
-      await saveSettings({ adDailyLimit: n });
-      await reply(chatId, `✅ A user can now watch ${n} paid ads per day.`);
+    if (cmd === "/setadreward" || cmd === "/setadlimit") {
+      await reply(chatId, "Not used any more: watching an ad does not pay coins now (ads play on Claim, Withdraw and Wallet). See /ads");
       return;
     }
     if (cmd === "/setwalletad") {
@@ -1021,14 +997,7 @@ async function handleAdminCommand(message: TgMessage, origin: string) {
       return;
     }
     if (cmd === "/setopenad") {
-      const off = /^(off|0)$/i.test(value);
-      const n = Number(value);
-      if (!value || (!off && (!Number.isInteger(n) || n < 1 || n > 600))) {
-        await reply(chatId, "Usage: /setopenad <seconds|off>\nExample: /setopenad 7  (one ad 7 seconds after the app opens)");
-        return;
-      }
-      await saveSettings({ openAdSec: off ? 0 : n });
-      await reply(chatId, off ? "✅ No automatic ad when the app opens." : `✅ One ad plays ${n} seconds after the app opens.`);
+      await reply(chatId, "Not used any more: no ad plays when the app opens (ads only after a tap). See /ads");
       return;
     }
     if (cmd === "/setadsblock") {
