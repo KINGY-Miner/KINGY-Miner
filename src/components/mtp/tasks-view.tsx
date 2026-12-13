@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, Loader2, Play } from "lucide-react";
+import { Check, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DAILY_BONUS, DEFAULT_TASK_COOLDOWN_MS, REACT_CLAIM_MS, TOKEN_SYMBOL } from "@/lib/mtp/config";
 import type { MinerView, TaskDef } from "@/lib/mtp/types";
@@ -12,17 +12,12 @@ export function TasksView({
   onOpenTask,
   onComplete,
   onDaily,
-  adBusy = false,
-  onWatchAd,
 }: {
   view: MinerView;
   busy: boolean;
   onOpenTask: (task: TaskDef) => void;
   onComplete: (taskId: string) => void;
   onDaily: () => void;
-  /** A rewarded ad is loading or playing. */
-  adBusy?: boolean;
-  onWatchAd?: () => void;
 }) {
   const official = view.tasks.filter((t) => t.category === "official");
   const partner = view.tasks.filter((t) => t.category === "partner");
@@ -37,10 +32,6 @@ export function TasksView({
       </header>
 
       <StreakStrip view={view} busy={busy} onDaily={onDaily} />
-
-      {view.ads?.enabled && (view.ads.rewardBlock || view.ads.monetagZone) && onWatchAd ? (
-        <WatchAdCard view={view} busy={busy || adBusy} loading={adBusy} onWatch={onWatchAd} />
-      ) : null}
 
       <TaskGroup
         title="Official"
@@ -59,53 +50,6 @@ export function TasksView({
         onComplete={onComplete}
       />
     </section>
-  );
-}
-
-function WatchAdCard({
-  view,
-  busy,
-  loading,
-  onWatch,
-}: {
-  view: MinerView;
-  busy: boolean;
-  loading: boolean;
-  onWatch: () => void;
-}) {
-  const { reward, dailyLimit, todayCount } = view.ads;
-  const full = todayCount >= dailyLimit;
-  const pct = dailyLimit > 0 ? Math.min(1, todayCount / dailyLimit) : 1;
-  return (
-    <div className="rounded-2xl bg-surface p-4 shadow-border">
-      <div className="flex items-center gap-3">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
-          <Play className="size-5 translate-x-px" fill="currentColor" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium">Watch ad &amp; earn</p>
-          <p className="mt-0.5 text-xs text-muted">
-            +{reward} {TOKEN_SYMBOL} per ad · today {Math.min(todayCount, dailyLimit)}/{dailyLimit}
-          </p>
-        </div>
-        <Button size="sm" disabled={busy || full} onClick={onWatch}>
-          {loading ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              Loading…
-            </>
-          ) : full ? (
-            "Done"
-          ) : (
-            "Watch"
-          )}
-        </Button>
-      </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
-        <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct * 100}%` }} />
-      </div>
-      {full ? <p className="mt-2 text-xs text-muted">Daily limit reached · come back tomorrow</p> : null}
-    </div>
   );
 }
 
