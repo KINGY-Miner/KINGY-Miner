@@ -16,8 +16,6 @@ import {
   DEFAULT_WITHDRAW_NOTICE,
   DEFAULT_WELCOME_BUTTON,
   AD_DAILY_LIMIT_DEFAULT,
-  AD_GAP_MS,
-  AD_MIN_WATCH_MS,
   AD_REWARD_DEFAULT,
   ADSGRAM_REWARD_BLOCK,
   ADSGRAM_WALLET_BLOCK,
@@ -36,11 +34,8 @@ import { dayKey, isTonAddress, shortId, toFriendlyAddress } from "./ids";
 import {
   addHistory,
   addWithdrawal,
-  claimAdSlot,
   claimDailySlot,
   claimTaskSlot,
-  markAdStart,
-  takeAdStart,
   incMinerFields,
   incMinerPool,
   markReferralPaid,
@@ -903,11 +898,11 @@ async function mustMiner(minerId: string): Promise<Miner> {
   }
 
 
-// ---- Rewarded ads (AdsGram + Monetag) ----
-// /adsmode picks the network: adsgram, monetag or both (both = AdsGram always first, Monetag only when
-// AdsGram has no ad). One automatic ad plays X seconds after the app opens (/setopenad, default 7). AdsGram can also call our Reward URL (/api/adsgram): once it has done that one
-// time, only that server-to-server call pays AdsGram ads, so nobody can fake one from the app.
-// Every paid ad goes through one atomic gate: a daily limit and a short gap between ads.
+// ---- Ads (AdsGram + Monetag), the same way as Holder Miner ----
+// An ad only plays when the user taps Claim, Withdraw (reward block) or the Wallet tab (interstitial).
+// Nobody gets coins for watching an ad, so AdsGram needs NO Reward URL: the ids below are all it needs.
+// /adsmode picks the network: adsgram, monetag or both (both = AdsGram first, Monetag only when AdsGram has no ad).
+// The old "Watch ad & earn" task and the automatic ad when the app opens are switched off.
 
 /** The ad settings as they are right now (admin values or the built-in defaults). */
 export function adsConfig(s: AppSettings) {
@@ -953,71 +948,15 @@ function adsView(s: AppSettings, miner: Miner): AdsView {
     rewardBlock: c.rewardBlock,
     walletBlock: c.walletBlock,
     walletCooldownMin: c.walletCooldownMin,
-    openAdSec: c.openAdSec,
+    openAdSec: 0, // no automatic ad when the app opens (AdsGram rules: ads only after a tap)
     monetagZone: c.monetagZone,
   };
 }
 
-/** Pays one ad if the gate lets it through. Returns false when the limit or the gap stops it. */
-async function payAd(minerId: string, reward: number, limit: number): Promise<boolean> {
-  const now = Date.now();
-  if (!(await claimAdSlot(minerId, dayKey(now), limit, now, AD_GAP_MS))) return false;
-  if (reward > 0) {
-    const fresh = await mustMiner(minerId); // read again: the gate just changed adCount / lastAdAt
-    fresh.pool += reward;
-    fresh.claimedTotal += reward;
-    bumpEarnings(fresh, reward);
-    await persist(fresh);
-  }
-  return true;
-}
-
-/** The app is about to show a rewarded ad. */
-export async function startAd(minerId: string): Promise<void> {
-  await requireTasksOpen();
-  const c = adsConfig(await getSettings());
-  if (!c.enabled || (!c.rewardBlock && !c.monetagZone)) throw new Error("Ads are not available right now.");
-  const miner = await mustMiner(minerId);
-  await guard(miner);
-  const used = miner.adDay === dayKey() ? (miner.adCount ?? 0) : 0;
-  if (used >= c.dailyLimit) throw new Error("Daily ad limit reached. Come back tomorrow.");
-  await markAdStart(minerId, Date.now());
-}
-
-/** The app says the ad was watched to the end. */
-export async function claimAd(minerId: string, source: "adsgram" | "monetag"): Promise<MinerView> {
-  await requireTasksOpen();
-  const c = adsConfig(await getSettings());
-  if (!c.enabled) throw new Error("Ads are not available right now.");
-  const miner = await mustMiner(minerId);
-  await guard(miner);
-  const startedAt = await takeAdStart(minerId);
-  const watched = Date.now() - startedAt;
-  if (!startedAt || watched > 15 * 60_000) throw new Error("Ad not found. Please watch the ad again.");
-  if (watched < AD_MIN_WATCH_MS) throw new Error("Please watch the whole ad.");
-  if (source === "monetag" && !c.monetagZone) throw new Error("Ad not found. Please watch the ad again.");
-  if (source === "adsgram" && !c.rewardBlock) throw new Error("Ad not found. Please watch the ad again.");
-  // AdsGram pays through its Reward URL once that is set up: the app only refreshes then.
-  const paidByCallback = source === "adsgram" && c.callbackOn;
-  if (!paidByCallback && !(await payAd(minerId, c.reward, c.dailyLimit))) {
-    const after = await getMiner(minerId);
-    const used = after?.adDay === dayKey() ? (after.adCount ?? 0) : 0;
-    throw new Error(
-      used >= c.dailyLimit ? "Daily ad limit reached. Come back tomorrow." : "Please wait a few seconds before the next ad.",
-    );
-  }
-  const view = await getView(minerId);
-  if (!view) throw new Error("Miner not found.");
-  return view;
-}
-
 /** AdsGram's server called our Reward URL for this Telegram user. */
 export async function payAdFromCallback(telegramId: number): Promise<"paid" | "limit" | "unknown" | "off"> {
-  const settings = await getSettings();
-  const c = adsConfig(settings);
-  if (!settings.adsgramCallbackAt) await saveSettings({ adsgramCallbackAt: Date.now() });
-  if (!c.enabled || !c.rewardBlock) return "off";
-  const minerId = `tg_${telegramId}`;
-  if (!(await getMiner(minerId))) return "unknown";
-  return (await payAd(minerId, c.reward, c.dailyLimit)) ? "paid" : "limit";
+  // Ads do not pay coins any more (like Holder Miner). If an old Reward URL is still saved in AdsGram, the
+  // call is answered "ok" and nothing is paid.
+  void telegramId;
+  return "off";
 }
