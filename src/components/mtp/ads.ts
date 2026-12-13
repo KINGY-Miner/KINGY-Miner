@@ -1,11 +1,12 @@
 import type { AdsView } from "@/lib/mtp/types";
 
 /**
- * Ads in the mini app. The admin picks the network with /adsmode:
- *   adsgram — only AdsGram · monetag — only Monetag
- *   both    — AdsGram ALWAYS plays first; only when AdsGram has no ad, fails or gets stuck, Monetag plays.
- * A network that is not in use arrives with an empty id and is skipped.
- * Nothing here can block the app: every step has a time limit, and a failed ad just means "no ad".
+ * Ads in the mini app, the same way as Holder Miner. An ad ONLY plays when the user taps a button:
+ *   Claim + Withdraw — the AdsGram Reward block first, the action happens after the ad;
+ *   Wallet tab       — the AdsGram Interstitial block, at most once per X minutes (/setwalletad).
+ * No ad when the app opens, no ad right after another ad, no coins for watching ads (so no Reward URL is needed).
+ * The admin picks the network with /adsmode: adsgram · monetag · both (AdsGram first, Monetag only when AdsGram has no ad).
+ * Nothing here can block the app: every step has a time limit, and no ad / a failed ad just lets the action go on.
  */
 
 export type AdResult = "watched" | "skipped" | "none";
@@ -23,6 +24,9 @@ declare global {
 const ADSGRAM_SDK = "https://sad.adsgram.ai/js/sad.min.js";
 const MONETAG_SDK = "https://libtl.com/sdk.js";
 const WALLET_AD_KEY = "kingy_wallet_ad_at";
+/** No Wallet ad within this time after any other ad (never two ads in a row). */
+const AD_AFTER_AD_MS = 60_000;
+let lastAdAt = 0;
 
 const scripts = new Map<string, Promise<void>>();
 
@@ -93,32 +97,46 @@ async function monetagShow(zone: string): Promise<AdResult> {
 }
 
 /** Order to try the networks in: AdsGram first, Monetag only as the backup. */
-function nextOrder(ads: AdsView): AdSource[] {
+function nextOrder(ads: AdsView, block: string): AdSource[] {
   const order: AdSource[] = [];
-  if (ads.rewardBlock || ads.walletBlock) order.push("adsgram");
+  if (block) order.push("adsgram");
   if (ads.monetagZone) order.push("monetag");
   return order;
 }
 
 // How long to wait for one network before giving up on it. AdsGram is given less time so that, when it
 // gets stuck, Monetag can still play. (A rewarded video is normally 15–30 seconds.)
-const REWARD_WAIT_MS = { adsgram: 75_000, monetag: 180_000 } as const;
+const REWARD_WAIT_MS = { adsgram: 75_000, monetag: 120_000 } as const;
 const WALLET_WAIT_MS = { adsgram: 45_000, monetag: 60_000 } as const;
 
-/** Rewarded ad for the Tasks "Watch ad" card. */
-export async function showRewardAd(ads: AdsView): Promise<{ result: AdResult; source: AdSource | null }> {
-  let skipped: AdSource | null = null;
-  for (const source of nextOrder(ads)) {
-    const play = source === "adsgram" ? adsgramShow(ads.rewardBlock) : monetagShow(ads.monetagZone);
-    const result = await withTimeout(play, REWARD_WAIT_MS[source], "none" as AdResult);
-    if (result === "watched") return { result, source };
-    // The user closed it early: do not start a second ad, just say so.
-    if (result === "skipped") {
-      skipped = source;
-      break;
+/** True when a Claim / Withdraw tap should show an ad first. */
+export function actionAdOn(ads: AdsView | undefined): boolean {
+  return Boolean(ads?.enabled && (ads.rewardBlock || ads.monetagZone));
+}
+
+/**
+ * Reward ad before Claim / Withdraw.
+ *   "go"      — the ad was watched, or there was no ad / it failed: do the action;
+ *   "skipped" — the user closed the ad early: do NOT do the action (he can tap again).
+ */
+export async function showActionAd(ads: AdsView): Promise<"go" | "skipped"> {
+  if (!actionAdOn(ads)) return "go";
+  const run = async (): Promise<"go" | "skipped"> => {
+    for (const source of nextOrder(ads, ads.rewardBlock)) {
+      const play = source === "adsgram" ? adsgramShow(ads.rewardBlock) : monetagShow(ads.monetagZone);
+      const result = await withTimeout(play, REWARD_WAIT_MS[source], "none" as AdResult);
+      if (result === "watched") {
+        lastAdAt = Date.now();
+        return "go";
+      }
+      if (result === "skipped") {
+        lastAdAt = Date.now();
+        return "skipped";
+      }
     }
-  }
-  return skipped ? { result: "skipped", source: skipped } : { result: "none", source: null };
+    return "go";
+  };
+  return withTimeout(run(), 200_000, "go" as const);
 }
 
 function lastWalletAd(): number {
@@ -133,6 +151,7 @@ function lastWalletAd(): number {
 export function walletAdDue(ads: AdsView | undefined): boolean {
   if (!ads?.enabled || ads.walletCooldownMin < 0) return false;
   if (!ads.walletBlock && !ads.monetagZone) return false;
+  if (Date.now() - lastAdAt < AD_AFTER_AD_MS) return false;
   return Date.now() - lastWalletAd() >= ads.walletCooldownMin * 60_000;
 }
 
@@ -140,12 +159,13 @@ export function walletAdDue(ads: AdsView | undefined): boolean {
 export async function showWalletAd(ads: AdsView): Promise<void> {
   const run = async () => {
     let result: AdResult = "none";
-    for (const source of nextOrder(ads)) {
+    for (const source of nextOrder(ads, ads.walletBlock)) {
       const play = source === "adsgram" ? adsgramShow(ads.walletBlock) : monetagShow(ads.monetagZone);
       result = await withTimeout(play, WALLET_WAIT_MS[source], "none" as AdResult);
       if (result !== "none") break;
     }
     if (result !== "none") {
+      lastAdAt = Date.now();
       try {
         window.localStorage.setItem(WALLET_AD_KEY, String(Date.now()));
       } catch {
@@ -154,29 +174,4 @@ export async function showWalletAd(ads: AdsView): Promise<void> {
     }
   };
   await withTimeout(run(), 110_000, undefined);
-}
-
-// ---- Automatic ad after the app opens ----
-// One ad per app open, X seconds after the Mini App was opened (/setopenad). It uses the same
-// interstitial as the Wallet (AdsGram first, Monetag as backup) and also counts as the Wallet ad,
-// so opening the Wallet right after it does not show a second ad.
-let openAdDone = false;
-
-/** True while the automatic "app opened" ad has not played yet in this app session. */
-export function openAdDue(ads: AdsView | undefined): boolean {
-  if (openAdDone || !ads?.enabled) return false;
-  if (!((ads.openAdSec ?? 0) > 0)) return false;
-  return Boolean(ads.walletBlock || ads.monetagZone);
-}
-
-/** Plays the automatic ad (once per app session). */
-export async function showOpenAd(ads: AdsView): Promise<void> {
-  if (openAdDone) return;
-  openAdDone = true;
-  await showWalletAd(ads);
-}
-
-/** Marks the automatic ad as done without playing it (e.g. another ad is already on screen). */
-export function skipOpenAd(): void {
-  openAdDone = true;
 }
