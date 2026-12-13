@@ -1,11 +1,10 @@
 import { Loader2, MessageCircle, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ADMIN_CONTACT_URL, APP_NAME, TOKEN_SYMBOL } from "@/lib/mtp/config";
+import { ADMIN_CONTACT_URL, APP_NAME } from "@/lib/mtp/config";
 import {
   bootstrapMiner,
   checkChannelFn,
-  claimAdFn,
   claimDailyFn,
   claimFn,
   claimPendingReferralsFn,
@@ -14,13 +13,12 @@ import {
   connectWalletFn,
   disconnectWalletFn,
   getMinerState,
-  startAdFn,
   startMiningFn,
   startTaskFn,
   withdrawFn,
 } from "@/lib/mtp/functions";
 import type { BootResult, MinerView, TaskDef } from "@/lib/mtp/types";
-import { openAdDue, showOpenAd, showRewardAd, showWalletAd, skipOpenAd, walletAdDue } from "./ads";
+import { actionAdOn, showActionAd, showWalletAd, walletAdDue } from "./ads";
 import { BoostView } from "./boost-view";
 import { LOGO_SRC } from "./brand-logo";
 import { JoinGate } from "./join-gate";
@@ -185,34 +183,10 @@ export function AppShell({ initial }: { initial: BootResult }) {
     setNoticeOpen(false); // leaving the Wallet tab hides it again
   }, [tab]);
 
-  // Ads: one at a time. adBusy = a rewarded ad is loading/playing; walletAd = the Wallet ad is.
-  const [adBusy, setAdBusy] = useState(false);
-  const [walletAd, setWalletAd] = useState(false);
+  // Ads (like Holder Miner): only when the user taps Claim, Withdraw or the Wallet tab. One at a time.
+  // adShowing = an ad is loading/playing (a small "Loading ad…" pill shows).
+  const [adShowing, setAdShowing] = useState(false);
   const adLock = useRef(false);
-
-  // One automatic ad X seconds (default 7) after the Mini App opens, once per app session.
-  const viewRef = useRef(view);
-  viewRef.current = view;
-  const openAdSec = view?.ads?.openAdSec ?? 0;
-  useEffect(() => {
-    if (!view || openAdSec <= 0 || !openAdDue(view.ads)) return;
-    const id = window.setTimeout(() => {
-      const v = viewRef.current;
-      if (!v || !openAdDue(v.ads) || v.maintenance) return;
-      // The user left the app, still has to join a channel, or another ad is playing: skip it.
-      const gatedNow = v.channels.length > 0 && !v.channelMember;
-      if (document.hidden || gatedNow || adLock.current) {
-        skipOpenAd();
-        return;
-      }
-      adLock.current = true;
-      void showOpenAd(v.ads).finally(() => {
-        adLock.current = false;
-      });
-    }, openAdSec * 1000);
-    return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Boolean(view), openAdSec]);
 
   async function run(action: () => Promise<MinerView>) {
     setBusy(true);
@@ -246,10 +220,10 @@ export function AppShell({ initial }: { initial: BootResult }) {
     if (id === "wallet" && activeTab !== "wallet" && walletAdDue(view.ads)) {
       if (adLock.current) return;
       adLock.current = true;
-      setWalletAd(true);
+      setAdShowing(true);
       void showWalletAd(view.ads).finally(() => {
         adLock.current = false;
-        setWalletAd(false);
+        setAdShowing(false);
         setTab("wallet");
       });
       return;
@@ -257,38 +231,28 @@ export function AppShell({ initial }: { initial: BootResult }) {
     setTab(id);
   };
 
-  // Tasks → Watch ad: the server notes the start, the ad plays, then the reward is claimed.
-  const watchAd = async () => {
-    if (adLock.current) return;
+  // Claim / Withdraw: the reward ad plays first, then the action. No ad or a failed ad = the action
+  // still happens. Closing the ad early = nothing happens, the user can tap again.
+  const withAd = async (action: () => Promise<MinerView>) => {
+    if (adLock.current || busy) return;
+    if (!actionAdOn(view.ads)) {
+      await run(action).catch(() => undefined);
+      return;
+    }
     adLock.current = true;
-    setAdBusy(true);
-    const reward = view.ads.reward;
+    setAdShowing(true);
+    let go: "go" | "skipped" = "go";
     try {
-      await startAdFn();
-      const { result, source } = await showRewardAd(view.ads);
-      if (result === "watched" && source) {
-        const next = await claimAdFn({ data: { source } });
-        setBoot({ access: "ok", view: next });
-        toast.success(`+${reward} ${TOKEN_SYMBOL} added for watching the ad`);
-        // With the AdsGram Reward URL the server pays a moment later: refresh to show it.
-        window.setTimeout(() => {
-          getMinerState()
-            .then((fresh) => {
-              if (fresh.access === "ok") setBoot(fresh);
-            })
-            .catch(() => undefined);
-        }, 2500);
-      } else if (result === "skipped") {
-        toast.error("Watch the whole ad to get the reward.");
-      } else {
-        toast.error("No ad available right now. Please try again in a few minutes.");
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Action failed");
+      go = await showActionAd(view.ads);
     } finally {
       adLock.current = false;
-      setAdBusy(false);
+      setAdShowing(false);
     }
+    if (go === "skipped") {
+      toast.error("Watch the whole ad to continue.");
+      return;
+    }
+    await run(action).catch(() => undefined);
   };
 
   return (
@@ -372,7 +336,7 @@ export function AppShell({ initial }: { initial: BootResult }) {
               }
               onDisconnected={() => void run(() => disconnectWalletFn())}
               onStart={() => void run(() => startMiningFn())}
-              onClaim={() => void run(() => claimFn())}
+              onClaim={() => void withAd(() => claimFn())}
             />
           ) : null}
           {activeTab === "boost" ? (
@@ -394,8 +358,6 @@ export function AppShell({ initial }: { initial: BootResult }) {
               }}
               onComplete={(taskId) => void run(() => completeTaskFn({ data: { taskId } }))}
               onDaily={() => void run(() => claimDailyFn())}
-              adBusy={adBusy}
-              onWatchAd={() => void watchAd()}
             />
           ) : null}
           {activeTab === "squad" ? (
@@ -414,7 +376,7 @@ export function AppShell({ initial }: { initial: BootResult }) {
                 void run(() => connectWalletFn({ data: { address, provider } }))
               }
               onDisconnected={() => void run(() => disconnectWalletFn())}
-              onWithdraw={(amount) => void run(() => withdrawFn({ data: { amount } }))}
+              onWithdraw={(amount) => void withAd(() => withdrawFn({ data: { amount } }))}
               onBlocked={pingWithdrawNotice}
               onView={(next) => setBoot({ access: "ok", view: next })}
             />
@@ -439,7 +401,7 @@ export function AppShell({ initial }: { initial: BootResult }) {
         />
       ) : null}
 
-      {walletAd ? (
+      {adShowing ? (
         <div className="pointer-events-none fixed inset-x-0 top-[max(4.5rem,calc(env(safe-area-inset-top)+4rem))] z-40 flex justify-center">
           <span className="flex items-center gap-2 rounded-full border border-white/10 bg-black/80 px-4 py-2 text-[12px] font-semibold text-fg shadow-lg backdrop-blur">
             <Loader2 className="size-4 animate-spin text-accent" />
