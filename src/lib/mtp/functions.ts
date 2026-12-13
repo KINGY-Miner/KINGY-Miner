@@ -3,8 +3,6 @@ import { z } from "zod";
 import {
   checkChannel,
   claim,
-  claimAd,
-  startAd,
   claimDaily,
   claimPendingReferrals,
   claimSquadCommission,
@@ -204,16 +202,3 @@ export const claimSquadCommissionFn = createServerFn({ method: "POST" }).handler
 export const checkChannelFn = createServerFn({ method: "POST" }).handler(
   async (): Promise<MinerView> => checkChannel(await requireId()),
 );
-
-/** The app is about to show a rewarded ad (Tasks → Watch ad). */
-export const startAdFn = createServerFn({ method: "POST" }).handler(
-  async (): Promise<{ ok: true }> => {
-    await startAd(await requireOpenId());
-    return { ok: true };
-  },
-);
-
-/** The rewarded ad was watched to the end: pays the reward (or, with the AdsGram Reward URL, refreshes). */
-export const claimAdFn = createServerFn({ method: "POST" })
-  .validator(z.object({ source: z.enum(["adsgram", "monetag"]) }))
-  .handler(async ({ data }): Promise<MinerView> => claimAd(await requireOpenId(), data.source));
